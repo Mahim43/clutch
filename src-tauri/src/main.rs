@@ -167,7 +167,8 @@ fn register_hotkeys(handle: &AppHandle) {
                 std::thread::spawn(move || hotkey(&h, id));
             }
         });
-        if r.is_err() {
+        if let Err(e) = r {
+            eprintln!("hotkey {id} ({keys}): {e}");
             errors.push(id.to_string());
         }
     }
@@ -294,6 +295,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = scope.allow_directory(&s.output_dir, true);
     let _ = scope.allow_directory(library.thumbs(), true);
 
+    // Everything the windows ask for has to exist before the first one opens.
+    let h2 = h.clone();
+    // The engine can report before `manage` below has run.
+    let engine = Engine::start(s, ffmpeg, Arc::new(move |ev| {
+        while h2.try_state::<App>().is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        on_event(&h2, ev)
+    }));
+    app.manage(App { engine, library, config, hotkey_errors: Mutex::default() });
+
     let hidden = std::env::args().any(|a| a == "--hidden");
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Clutch")
@@ -303,7 +315,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .visible(!hidden)
         .center()
         .build()?;
-    WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("toast.html".into()))
+    let _toast = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("toast.html".into()))
         .title("Clutch notification")
         .inner_size(340.0, 92.0)
         .transparent(true)
@@ -316,18 +328,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .focusable(false)
         .content_protected(true)
         .visible(false)
-        .build()?
-        .set_ignore_cursor_events(true)?;
+        .build()?;
+    #[cfg(windows)]
+    _toast.set_ignore_cursor_events(true)?;
 
-    let h2 = h.clone();
-    // The engine can report before `manage` below has run.
-    let engine = Engine::start(s, ffmpeg, Arc::new(move |ev| {
-        while h2.try_state::<App>().is_none() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        on_event(&h2, ev)
-    }));
-    app.manage(App { engine, library, config, hotkey_errors: Mutex::default() });
     register_hotkeys(&h);
 
     let h3 = h.clone();

@@ -23,9 +23,9 @@ function App() {
   const loadSettings = useCallback(() => call<Settings>("settings").then((v) => { latest.current = v; setS(v); }), []);
 
   useEffect(() => {
-    loadSettings().catch(fail);
-    loadLibrary();
     let stop = false;
+    const first = () => loadSettings().then(loadLibrary, (e) => { fail(e); if (!stop) setTimeout(first, 500); });
+    first();
     const poll = async () => {
       if (stop) return;
       try { const v = await call<Status>("status"); recordLevels(v); setSt(v); } catch (e) { fail(e); }
@@ -57,7 +57,7 @@ function App() {
     queue.current = queue.current.then(() => call("save_settings", { settings: next })).then(() => {}, (e) => { fail(e); return loadSettings(); });
   }, []);
 
-  if (!s || !st) return note ? <p className="p-8 text-rec">{note.text}</p> : null;
+  if (!s || !st) return note?.bad ? <p className="p-8 text-rec">{note.text}</p> : null;
   const current = items.find((i) => i.path === playing);
   const rec = st.recordingSince !== null, problem = st.problem ?? st.audioProblem;
   const nav: [Page, string][] = [["home", "Replay"], ["library", "Library"], ["settings", "Settings"]];
