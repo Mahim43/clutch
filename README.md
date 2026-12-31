@@ -20,6 +20,8 @@ Made by Mahim.
   screen capture whenever the sound is over 100 ms behind, which loses frames. They are joined on export.
 - Updates come from `latest.json` on the newest GitHub release (`src/update.rs`), with the GitHub API as fallback. The installer must match the SHA-256
   checksum in it. This only works while the releases are public.
+- The editor (`engine/src/edit.rs`) encodes the kept parts again, so cuts are exact to the frame.
+- `overlay.html` is the side menu: a see-through window over the captured screen, left out of recordings.
 - If capture fails, look at `last-capture.log` in the buffer folder.
 
 ## Build

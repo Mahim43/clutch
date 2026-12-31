@@ -285,4 +285,29 @@ mod tests {
         assert!(c.exists() && l.scan(&root).iter().any(|i| i.name == "c" && i.favorite));
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// Needs CLUTCH_FFMPEG. Edits real files, on Windows or Wine.
+    #[test]
+    #[ignore]
+    fn edits_as_new_and_in_place() {
+        let ffmpeg = PathBuf::from(std::env::var("CLUTCH_FFMPEG").unwrap());
+        let root = std::env::temp_dir().join(format!("clutch-lib-edit-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Clips")).unwrap();
+        let a = root.join("Clips/It's a clip, 100%.mp4");
+        ff::run(&ffmpeg, &["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=60:d=8", "-f", "lavfi", "-i", "sine=d=8", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-y", &a.to_string_lossy()]).unwrap();
+        let l = Library::new(root.join("lib"), ffmpeg.clone());
+        l.favorite(&a, true).unwrap();
+        assert_eq!(l.strip(&root, &a).unwrap().len(), 12);
+        let secs = |p: &Path| ff::info(&ffmpeg, p).unwrap().seconds;
+        let mut go = |parts: &[(f64, f64)], replace| l.edit(&root, &a, parts, replace, &["nvenc", "x264"], &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let new = go(&[(1.0, 2.0), (4.0, 6.5)], false);
+        assert_eq!(new.file_name().unwrap(), "It's a clip, 100% (edited).mp4");
+        assert!((secs(&new) - 3.5).abs() < 0.05 && (secs(&a) - 8.0).abs() < 0.1);
+        assert_eq!(go(&[(0.0, 3.0)], true), a);
+        assert!((secs(&a) - 3.0).abs() < 0.05);
+        let files = l.scan(&root);
+        assert!(files.len() == 2 && files.iter().any(|i| i.path == a && i.favorite));
+        assert_eq!(std::fs::read_dir(root.join("Clips")).unwrap().count(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
