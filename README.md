@@ -1,6 +1,11 @@
 # Clutch
 
 Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind, Rust engine, ffmpeg.
+Made by Mahim.
+
+**[Download the latest version](https://github.com/Mahim43/clutch/releases/latest)**
+
+![Clutch](docs/screenshot.png)
 
 ## How it works
 - One ffmpeg process captures the screen and writes one-second MPEG-TS segments to the buffer folder.
