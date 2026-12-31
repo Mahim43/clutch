@@ -380,6 +380,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .visible(!hidden)
         .center()
         .build()?;
+    #[cfg(windows)]
+    {
+        let last = local.join("last-version");
+        let renew = std::fs::read_to_string(&last).ok().as_deref() != Some(version());
+        sys::show_icon(main.hwnd()?.0 as isize, renew);
+        let _ = std::fs::write(&last, version());
+    }
     let _toast = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("toast.html".into()))
         .title("Clutch notification")
         .inner_size(340.0, 92.0)

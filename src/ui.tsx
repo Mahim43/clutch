@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 const paths = {
   home: "M3 12h3l3-8 5 16 3-8h4",
@@ -14,6 +14,8 @@ const paths = {
   expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   shrink: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
   replay: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5M12 8v4.5l3 1.8",
+  down: "m6 9 6 6 6-6",
+  check: "m5 12.5 4.5 4.5L19 7.5",
   close: "M6 6l12 12M18 6 6 18",
   scissors: "M8.5 8.5 20 18M8.5 15.5 20 6M6 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
   speaker: "M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
@@ -43,11 +45,70 @@ export function Switch({ on, set, label }: { on: boolean; set: (v: boolean) => v
   );
 }
 
-export function Select({ value, set, options, label }: { value: string | number; set: (v: string) => void; options: [string | number, string][]; label: string }) {
+/** A drop-down in Clutch's own style. The list opens above everything else. */
+export function Select({ value, set, options, label, compact }: { value: string | number; set: (v: string) => void; options: [string | number, string][]; label: string; compact?: boolean }) {
+  const id = useId(), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false), [at, setAt] = useState(0), typed = useRef({ text: "", time: 0 });
+  const now = Math.max(0, options.findIndex(([v]) => v === value));
+  const show = () => { setAt(now); setOpen(true); };
+  const pick = (i: number) => { setOpen(false); if (options[i][0] !== value) set(String(options[i][0])); };
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const l = list.current!, r = button.current!.getBoundingClientRect();
+    l.showPopover();
+    const below = innerHeight - r.bottom - 14, above = r.top - 14, up = l.scrollHeight > below && above > below;
+    l.style.minWidth = `${r.width}px`;
+    l.style.maxHeight = `${Math.min(up ? above : below, 340)}px`;
+    // A list wider than its button grows inwards.
+    const left = compact || r.left < innerWidth / 2 ? r.left : r.right - l.offsetWidth;
+    l.style.left = `${Math.max(8, Math.min(left, innerWidth - l.offsetWidth - 8))}px`;
+    if (up) l.style.bottom = `${innerHeight - r.top + 6}px`; else l.style.top = `${r.bottom + 6}px`;
+    l.style.transformOrigin = up ? "bottom" : "top";
+    const away = (e: Event) => { const t = e.target as Node; if (!l.contains(t) && !button.current?.contains(t)) setOpen(false); };
+    const shut = () => setOpen(false);
+    const moved = () => { if (button.current?.getBoundingClientRect().top !== r.top) shut(); };
+    document.addEventListener("pointerdown", away, true); document.addEventListener("scroll", moved, true);
+    window.addEventListener("resize", shut); window.addEventListener("blur", shut);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("scroll", moved, true); window.removeEventListener("resize", shut); window.removeEventListener("blur", shut); };
+  }, [open]);
+  useEffect(() => { if (open) list.current?.children[at]?.scrollIntoView({ block: "nearest" }); }, [open, at]);
+
+  const key = (e: React.KeyboardEvent) => {
+    const last = options.length - 1;
+    const move: Record<string, number> = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last };
+    if (e.key === "Tab") return setOpen(false);
+    if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); return setOpen(false); }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); return open ? pick(at) : show(); }
+    if (e.key in move) { e.preventDefault(); return open ? setAt(move[e.key]) : show(); }
+    if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+      const t = typed.current, fresh = Date.now() - t.time > 700;
+      typed.current = { text: (fresh ? "" : t.text) + e.key.toLowerCase(), time: Date.now() };
+      const i = options.findIndex(([, n]) => n.toLowerCase().startsWith(typed.current.text));
+      if (i >= 0) { if (!open) setOpen(true); setAt(i); }
+    }
+  };
   return (
-    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)} className="h-9 min-w-44 max-w-72 rounded-lg bg-raised px-3 text-ink hover:bg-line transition-colors">
-      {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-    </select>
+    <>
+      <button ref={button} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open ? `${id}-${at}` : undefined}
+        onClick={() => (open ? setOpen(false) : show())} onKeyDown={key}
+        className={`num flex h-9 max-w-72 shrink-0 items-center gap-2 rounded-lg pl-3 pr-2 text-left transition-colors ${open ? "bg-line" : "bg-raised hover:bg-line"} ${compact ? "" : "min-w-44"}`}>
+        <span className="min-w-0 flex-1 truncate">{options[now]?.[1]}</span>
+        <span className={`text-dim transition-transform duration-200 ${open ? "rotate-180" : ""}`}><Icon name="down" size={16} /></span>
+      </button>
+      {open && (
+        <div ref={list} id={id} role="listbox" aria-label={label} popover="manual"
+          className="drop num fixed inset-auto m-0 max-w-[min(420px,90vw)] overflow-y-auto rounded-xl border border-line bg-raised p-1 text-[14px] text-ink shadow-[0_12px_32px_rgb(0_0_0/0.45)]">
+          {options.map(([v, t], i) => (
+            <div key={v} id={`${id}-${i}`} role="option" aria-selected={i === now} onPointerMove={() => i !== at && setAt(i)} onPointerDown={(e) => e.preventDefault()} onClick={() => pick(i)}
+              className={`flex h-9 cursor-pointer items-center gap-3 rounded-lg pl-3 pr-2.5 ${i === at ? "bg-line" : ""} ${i === now ? "font-medium text-replay" : ""}`}>
+              <span className="flex-1 truncate">{t}</span>
+              <span className={i === now ? "" : "invisible"}><Icon name="check" size={16} /></span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 

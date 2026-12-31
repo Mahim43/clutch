@@ -64,5 +64,6 @@ fn main() {
         println!("[{step}] cap={} buf={}s rec={:?} {}/{} {}x{} fps={:?} lvl={:.2} problem={:?} audio={:?}", s.capturing, s.buffered_secs, s.recording_since, s.encoder, s.method, s.width, s.height, s.real_fps, s.system_level, s.problem, s.audio_problem);
     }
     e.shutdown();
+    println!("{}", e.report().lines().take(7).collect::<Vec<_>>().join("\n"));
     println!("done, encoders {:?}", e.status().encoders);
 }

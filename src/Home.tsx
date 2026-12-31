@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { clock, type Item, type Settings, type Status } from "./api";
 import { Card } from "./Library";
-import { Button, Icon, Switch } from "./ui";
+import { Button, Icon, Select, Switch } from "./ui";
 
 const PRESETS = [30, 60, 120, 300, 600, 900];
 
@@ -39,9 +39,7 @@ export function Home({ st, s, items, update, record, open, go }: {
             <h1 className="truncate font-semibold">Instant replay</h1>
             <p className="text-dim">{s.hotkeyClip || "No hotkey"}</p>
           </div>
-          <select aria-label="Clip length" value={s.replaySecs} onChange={(e) => update({ replaySecs: +e.target.value })} className="num h-9 rounded-lg bg-raised px-1.5 transition-colors hover:bg-line">
-            {presets.map((p) => <option key={p} value={p}>{p < 60 ? `${p} sec` : p % 60 ? clock(p) : `${p / 60} min`}</option>)}
-          </select>
+          <Select compact label="Clip length" value={s.replaySecs} set={(v) => update({ replaySecs: +v })} options={presets.map((p) => [p, p < 60 ? `${p} sec` : p % 60 ? clock(p) : `${p / 60} min`])} />
           <Switch on={s.replayOn} set={(v) => update({ replayOn: v })} label="Instant replay" />
         </section>
         <button type="button" onClick={record} className={`flex items-center gap-4 rounded-xl px-5 py-3 text-left transition active:scale-[0.98] ${rec ? "bg-rec text-[#2b0507]" : "bg-panel hover:bg-raised"}`}>

@@ -37,6 +37,8 @@ pub struct AudioControl {
     pub mic_device: Mutex<String>,
     pub system_error: Mutex<Option<String>>,
     pub mic_error: Mutex<Option<String>>,
+    /// For the report.
+    pub mic_format: Mutex<String>,
 }
 
 #[cfg(windows)]
@@ -179,6 +181,27 @@ mod win {
         let r = unsafe { ShellExecuteW(None, &HSTRING::from(verb), &HSTRING::from(file), &HSTRING::from(args), PCWSTR::null(), SW_SHOWNORMAL) };
         if r.0 as usize > 32 { Ok(()) } else { Err("Windows could not open it".into()) }
     }
+    /// Windows remembers icons per file, so a new one can stay hidden after an update.
+    /// Give the taskbar ours directly, and drop the remembered ones when `renew` is set.
+    pub fn show_icon(window: isize, renew: bool) {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::Shell::{ExtractIconExW, SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_IDLIST, SHCNF_PATHW};
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HICON, ICON_BIG, WM_SETICON};
+        let Ok(exe) = std::env::current_exe() else { return };
+        let exe = HSTRING::from(exe.as_os_str());
+        unsafe {
+            let mut big = HICON::default();
+            // The icon has to live as long as the window, so it is never freed.
+            if ExtractIconExW(&exe, 0, Some(&mut big), None, 1) > 0 && !big.is_invalid() {
+                SendMessageW(HWND(window as _), WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
+            }
+            if renew {
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(exe.as_ptr() as _), None);
+                SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+            }
+        }
+    }
+
     pub fn open(p: &Path) -> Result<(), String> {
         shell("open", &p.to_string_lossy(), "")
     }
@@ -273,7 +296,7 @@ mod win {
     unsafe fn capture(mixer: &Mixer, ctl: &AudioControl, mic: bool) -> windows::core::Result<()> {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let wish = if mic { ctl.mic_device.lock().unwrap().clone() } else { String::new() };
-        let default = || en.GetDefaultAudioEndpoint(if mic { eCapture } else { eRender }, eConsole);
+        let default = || en.GetDefaultAudioEndpoint(if mic { eCapture } else { eRender }, if mic { eCommunications } else { eConsole });
         let dev = if wish.is_empty() {
             default()?
         } else {
@@ -294,11 +317,27 @@ mod win {
             wBitsPerSample: 32,
             cbSize: 0,
         };
-        let mut flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        if !mic {
-            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+        let ours = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let mut convert = audio::Convert::new(audio::RATE as u32, 2);
+        if mic {
+            // Take the microphone in its own format, the way OBS does. Asking Windows for
+            // another one can keep effects such as noise suppression from being applied.
+            let own = client.GetMixFormat()?;
+            let (tag, bits, rate, ch) = ((*own).wFormatTag, (*own).wBitsPerSample, (*own).nSamplesPerSec, (*own).nChannels);
+            let float = tag == 3 || tag == 0xFFFE && std::ptr::read_unaligned(std::ptr::addr_of!((*(own as *const WAVEFORMATEXTENSIBLE)).SubFormat)).data1 == 3;
+            let r = if float && bits == 32 {
+                convert = audio::Convert::new(rate, ch);
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 2_000_000, 0, own, None)
+            } else {
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, ours, 2_000_000, 0, &fmt, None)
+            };
+            CoTaskMemFree(Some(own as _));
+            r?;
+            *ctl.mic_format.lock().unwrap() = format!("{rate} Hz, {ch} channels, {bits} bit, own format {}, {}", float && bits == 32, if wish.is_empty() { "default device" } else { "chosen device" });
+        } else {
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, ours | AUDCLNT_STREAMFLAGS_LOOPBACK, 2_000_000, 0, &fmt, None)?;
         }
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &fmt, None)?;
+        let (rate, channels) = (convert.rate, convert.channels);
         let cap: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
         *if mic { &ctl.mic_error } else { &ctl.system_error }.lock().unwrap() = None;
@@ -317,9 +356,9 @@ mod win {
                 cap.GetBuffer(&mut data, &mut n, &mut fl, None, Some(&mut qpc))?;
                 frames.clear();
                 if fl & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                    frames.resize(n as usize, [0.0; 2]);
+                    convert.run(&vec![0.0; n as usize * channels], &mut frames);
                 } else {
-                    frames.extend_from_slice(std::slice::from_raw_parts(data as *const [f32; 2], n as usize));
+                    convert.run(std::slice::from_raw_parts(data as *const f32, n as usize * channels), &mut frames);
                 }
                 cap.ReleaseBuffer(n)?;
 
@@ -331,10 +370,10 @@ mod win {
                 let mut age = now100 - qpc as i64;
                 let bad = fl & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR.0 as u32 != 0 || !(0..10_000_000).contains(&age);
                 if bad {
-                    age = n as i64 * 10_000_000 / audio::RATE as i64;
+                    age = n as i64 * 10_000_000 / rate as i64;
                 }
                 let at = audio::frame_at(now).saturating_sub((age as u64) * audio::RATE / 10_000_000);
-                line.push(at, &frames);
+                if bad { line.push_next(at, &frames) } else { line.push(at, &frames) }
             }
             if checked.elapsed() > Duration::from_secs(1) {
                 checked = Instant::now();
@@ -361,6 +400,7 @@ mod stub {
     pub fn hide_window(_: &mut Command) {}
     pub fn tie_to_us(_: &Child) {}
     pub fn raise_priority(_: &Child) {}
+    pub fn show_icon(_: isize, _: bool) {}
     pub fn open(_: &Path) -> Result<(), String> {
         Err("only on Windows".into())
     }

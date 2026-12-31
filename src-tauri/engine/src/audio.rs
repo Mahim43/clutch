@@ -25,6 +25,25 @@ struct Track {
     /// Frame number of `buf[0]`.
     start: u64,
     buf: VecDeque<[f32; 2]>,
+    /// Average distance between the packets' own times and where they landed.
+    drift: f32,
+}
+
+/// Spread a packet over `n` frames. Repeating or dropping a single frame instead
+/// would be heard as faint static.
+fn fit(prev: [f32; 2], f: &[[f32; 2]], n: usize) -> Vec<[f32; 2]> {
+    // Index -1 is the frame before the packet, and 4 points keep the curve smooth.
+    let at = |i: i64| if i < 0 { prev } else { f[(i as usize).min(f.len() - 1)] };
+    (1..=n)
+        .map(|j| {
+            let p = j as f64 * f.len() as f64 / n as f64 - 1.0;
+            let (i, x) = (p.floor() as i64, p.fract().rem_euclid(1.0) as f32);
+            let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+            std::array::from_fn(|k| {
+                b[k] + 0.5 * x * (c[k] - a[k] + x * (2.0 * a[k] - 5.0 * b[k] + 4.0 * c[k] - d[k] + x * (3.0 * (b[k] - c[k]) + d[k] - a[k])))
+            })
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -50,26 +69,39 @@ impl Timeline {
         let end = Self::end(&t);
         let drift = at as i64 - end as i64;
         let mut frames = frames;
+        let fitted;
         if t.buf.is_empty() || drift > KEEP_FRAMES as i64 {
             t.buf.clear();
             t.start = at;
+            t.drift = 0.0;
         } else if drift > 2400 {
             // A real gap: the device was silent.
             t.buf.extend(std::iter::repeat([0.0; 2]).take(drift as usize));
+            t.drift = 0.0;
         } else if drift < -4800 {
             // Device restarted and overlaps what we have. Skip the overlap.
             frames = &frames[(-drift as usize).min(frames.len())..];
-        } else if drift > 240 {
-            // The device clock runs slow against ours: stretch by one frame.
-            let last = *t.buf.back().unwrap();
-            t.buf.push_back(last);
-        } else if drift < -240 {
-            frames = &frames[1..];
+        } else {
+            // Single packets arrive a little early or late. Only a lasting difference
+            // means the device clock runs at another speed; fix that a frame at a time.
+            t.drift += (drift as f32 - t.drift) * 0.02;
+            let more = if t.drift > 240.0 { 1 } else if t.drift < -240.0 && frames.len() > 1 { -1 } else { 0 };
+            if more != 0 {
+                fitted = fit(*t.buf.back().unwrap(), frames, (frames.len() as i64 + more) as usize);
+                frames = &fitted;
+                t.drift -= more as f32;
+            }
         }
         t.buf.extend(frames);
         let extra = t.buf.len().saturating_sub(KEEP_FRAMES);
         t.buf.drain(..extra);
         t.start += extra as u64;
+    }
+
+    /// Place a packet whose time is unknown right after the last one, if that was recent.
+    pub fn push_next(&self, guess: u64, frames: &[[f32; 2]]) {
+        let end = Self::end(&self.t.lock().unwrap());
+        self.push(if guess.abs_diff(end) < 4800 { end } else { guess }, frames)
     }
 
     /// Frames `[from, from + out.len())`, with silence where nothing arrived.
@@ -85,6 +117,54 @@ impl Timeline {
     /// Loudest sample since the last call, 0 to 1.
     pub fn take_peak(&self) -> f32 {
         self.peak.swap(0, Relaxed) as f32 / 1000.0
+    }
+}
+
+/// Turns the microphone's own format into 48 kHz stereo.
+pub struct Convert {
+    pub rate: u32,
+    pub channels: usize,
+    step: f64,
+    /// Lowers the filter when the device runs faster than 48 kHz.
+    cut: f64,
+    pos: f64,
+    hist: Vec<[f32; 2]>,
+}
+
+const TAPS: usize = 32;
+
+impl Convert {
+    pub fn new(rate: u32, channels: u16) -> Self {
+        let step = rate as f64 / RATE as f64;
+        Convert { rate, channels: channels.max(1) as usize, step, cut: (1.0 / step).min(1.0) * 0.95, pos: 0.0, hist: vec![[0.0; 2]; TAPS] }
+    }
+
+    pub fn run(&mut self, data: &[f32], out: &mut Vec<[f32; 2]>) {
+        // One channel goes to both sides, and from more than two the first pair is used.
+        let frames = data.chunks_exact(self.channels).map(|c| [c[0], if c.len() > 1 { c[1] } else { c[0] }]);
+        if self.step == 1.0 {
+            return out.extend(frames);
+        }
+        self.hist.extend(frames);
+        while self.pos as usize + TAPS < self.hist.len() {
+            let (i, frac) = (self.pos as usize, self.pos.fract());
+            let (mut sum, mut norm) = ([0f64; 2], 0f64);
+            for k in 0..TAPS {
+                let x = k as f64 - (TAPS / 2 - 1) as f64 - frac;
+                let a = std::f64::consts::PI * x * self.cut;
+                let sinc = if a.abs() < 1e-9 { 1.0 } else { a.sin() / a };
+                let w = sinc * (std::f64::consts::PI * x / TAPS as f64).cos().powi(2);
+                let f = self.hist[i + k];
+                sum[0] += f[0] as f64 * w;
+                sum[1] += f[1] as f64 * w;
+                norm += w;
+            }
+            out.push(sum.map(|s| (s / norm) as f32));
+            self.pos += self.step;
+        }
+        let used = (self.pos as usize).min(self.hist.len());
+        self.hist.drain(..used);
+        self.pos -= used as f64;
     }
 }
 
@@ -167,6 +247,31 @@ mod tests {
     }
 
     #[test]
+    fn converts_rate_and_channels() {
+        for (rate, ch) in [(44_100u32, 1u16), (96_000, 2), (16_000, 1), (48_000, 4)] {
+            let mut c = Convert::new(rate, ch);
+            let tone = |i: u64, r: u32| (i as f64 * 1000.0 * std::f64::consts::TAU / r as f64).sin() as f32 * 0.5;
+            let input: Vec<f32> = (0..rate as u64).flat_map(|i| vec![tone(i, rate); ch as usize]).collect();
+            let mut out = vec![];
+            input.chunks(ch as usize * 441).for_each(|p| c.run(p, &mut out));
+            assert!((out.len() as i64 - RATE as i64).abs() < 100, "{rate}: {}", out.len());
+            // Same tone, same level, nothing added: compare with the best-fitting sine.
+            let (mut s, mut k, mut e) = (0f64, 0f64, 0f64);
+            let body = &out[4800..43_200];
+            for (i, f) in body.iter().enumerate() {
+                let p = i as f64 * 1000.0 * std::f64::consts::TAU / RATE as f64;
+                s += f[0] as f64 * p.sin();
+                k += f[0] as f64 * p.cos();
+                e += (f[1] as f64).powi(2);
+            }
+            let n = body.len() as f64;
+            let tone_power = 2.0 * (s * s + k * k) / n / n;
+            let noise = (e / n - tone_power).abs() / tone_power;
+            assert!((tone_power - 0.125).abs() < 0.002 && noise < 1e-5, "{rate}: {tone_power} {noise}");
+        }
+    }
+
+    #[test]
     fn slow_device_clock_is_corrected() {
         let t = Timeline::default();
         // Device hands over 480 frames for every 480.4 of wall clock.
@@ -175,6 +280,22 @@ mod tests {
         }
         let end = Timeline::end(&t.t.lock().unwrap()) as i64;
         assert!((end - 20_000 * 4804 / 10).abs() < 1000, "{end}");
+    }
+
+    #[test]
+    fn clock_correction_adds_no_static() {
+        for gain in [4_804u64, 4_796] {
+            let t = Timeline::default();
+            for i in 0..3000u64 {
+                let f: Vec<[f32; 2]> = (0..480).map(|k| [((i * 480 + k) as f32 % 48.0 / 48.0 * std::f32::consts::TAU).sin() * 0.5; 2]).collect();
+                t.push(i * gain / 10, &f);
+            }
+            let b = &t.t.lock().unwrap().buf;
+            // A sine obeys x[n+1] + x[n-1] = 2cos(w) x[n]. Anything else is noise.
+            let c = 2.0 * (std::f32::consts::TAU / 48.0).cos();
+            let worst = (1..b.len() - 1).map(|i| (b[i + 1][0] + b[i - 1][0] - c * b[i][0]).abs()).fold(0f32, f32::max);
+            assert!(worst < 0.004, "{gain}: {worst}");
+        }
     }
 
     #[test]

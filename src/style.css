@@ -27,6 +27,8 @@ button:disabled { cursor: default; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes pulse-dot { 50% { opacity: 0.35; } }
 .rise { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+@keyframes drop { from { opacity: 0; transform: scaleY(0.92); } }
+.drop { animation: drop 0.14s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .live-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
 
 input[type="range"] { appearance: none; height: 20px; background: none; cursor: pointer; }
