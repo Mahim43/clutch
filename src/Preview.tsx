@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from "react";
+import { ago, bytes, call, clock, fileSrc, type Item } from "./api";
+import { Editor } from "./Editor";
+import { Delete } from "./Library";
+import { type Open } from "./state";
+import { Button, CloseButton, Dialog, Icon } from "./ui";
+import { VideoPlayer } from "./VideoPlayer";
+
+/** Watch, step through, manage and edit files without going back to the list. */
+export function Preview({ open, setOpen, items, fail, reload }: {
+  open: Open; setOpen: (o: Open | undefined) => void; items: Item[]; fail: (e: unknown) => void; reload: () => Promise<void>;
+}) {
+  const [name, setName] = useState<string | null>(null), [mode, setMode] = useState<"" | "edit" | "delete">(""), [broken, setBroken] = useState(false);
+  const strip = useRef<HTMLDivElement>(null), leave = useRef<(then: () => void) => void>((f) => f());
+  const list = open.list.map((p) => items.find((i) => i.path === p)).filter((i) => !!i);
+  const at = list.findIndex((i) => i.path === open.path), item = list[at];
+  const close = () => setOpen(undefined);
+  const go = (path: string) => { if (path !== open.path) leave.current(() => { setMode(""); setBroken(false); setName(null); setOpen({ ...open, path }); }); };
+  useEffect(() => { strip.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" }); }, [open.path, mode]);
+  if (!item) return null;
+
+  const rename = () => {
+    const n = name?.trim();
+    setName(null);
+    if (n && n !== item.name) call<string>("library_rename", { path: item.path, name: n }).then(async (p) => {
+      setOpen({ path: p, list: open.list.map((x) => (x === item.path ? p : x)) });
+      await reload();
+    }, fail);
+  };
+  const deleted = () => {
+    const beside = list[at + 1] ?? list[at - 1];
+    setMode("");
+    setOpen(beside && { path: beside.path, list: open.list.filter((p) => p !== item.path) });
+    void reload();
+  };
+  const saved = async (path: string) => {
+    await reload();
+    setMode("");
+    setOpen({ path, list: open.list.includes(path) ? open.list : open.list.flatMap((p) => (p === item.path ? [path, p] : [p])) });
+  };
+  // The file can change under the same name when an edit replaces it.
+  const src = `${fileSrc(item.path)}${fileSrc(item.path).startsWith("http") ? `?v=${item.modified}` : ""}`;
+  const ratio = item.meta?.width && item.meta.height ? item.meta.width / item.meta.height : 16 / 9;
+  const edit = mode === "edit";
+  return (
+    <>
+      <Dialog title={item.name} close={close} ask={(f) => leave.current(f)}>
+        {/* As wide as the video can be while everything still fits the window. */}
+        <div style={{ width: `max(680px, min(94vw, (100vh - ${edit ? 330 : 256}px) * ${ratio}))` }}>
+          <header className="flex h-14 items-center gap-3 pl-4 pr-2.5">
+            <div className="min-w-0 flex-1">
+              {name === null ? <div className="truncate font-medium">{edit ? `Edit: ${item.name}` : item.name}</div> : (
+                <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => e.target.select()}
+                  onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(null); } }} className="h-8 w-full rounded-md bg-raised px-2" />
+              )}
+              {name === null && <div className="num truncate text-[13px] text-dim">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}
+            </div>
+            <span className="num shrink-0 text-[13px] text-dim">{at + 1} of {list.length}</span>
+            <CloseButton onClick={() => leave.current(close)} />
+          </header>
+          {edit ? <Editor key={src} item={item} src={src} ratio={ratio} leave={leave} back={() => setMode("")} saved={saved} fail={fail} /> : (
+            <>
+              {broken ? (
+                <div className="grid place-items-center bg-black p-8 text-center text-dim" style={{ aspectRatio: ratio }}>
+                  <div><p>This window cannot show the video. HEVC files need a Windows add-on here, but they play in VLC and most players.</p><Button className="mt-4" onClick={() => call("library_open", { path: item.path, reveal: false }).catch(fail)}>Open in default player</Button></div>
+                </div>
+              ) : (
+                <VideoPlayer src={src} width={item.meta?.width} height={item.meta?.height} onError={() => setBroken(true)}
+                  prev={at > 0 ? () => go(list[at - 1].path) : undefined} next={at < list.length - 1 ? () => go(list[at + 1].path) : undefined} />
+              )}
+              <div className="flex items-center gap-1 px-3 pt-2.5">
+                <Button tone="replay" disabled={broken} onClick={() => setMode("edit")}><Icon name="scissors" /> Edit</Button>
+                <span className="flex-1" />
+                <Button tone="ghost" aria-label={item.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={item.favorite} className={item.favorite ? "text-replay" : ""} onClick={() => call("library_favorite", { path: item.path, on: !item.favorite }).then(reload, fail)}><Icon name="star" fill={item.favorite} /></Button>
+                <Button tone="ghost" onClick={() => setName(item.name)}><Icon name="edit" /> Rename</Button>
+                <Button tone="ghost" onClick={() => call("library_open", { path: item.path, reveal: true }).catch(fail)}><Icon name="folder" /> Show in folder</Button>
+                <Button tone="ghost" onClick={() => setMode("delete")}><Icon name="trash" /> Delete</Button>
+              </div>
+              <div ref={strip} role="group" aria-label="More files" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }} className="film flex gap-2 overflow-x-auto px-3 pb-3 pt-2.5">
+                {list.map((i) => (
+                  <button key={i.path} type="button" title={i.name} aria-label={`Show ${i.name}`} aria-current={i === item ? "true" : undefined} onClick={() => go(i.path)}
+                    className={`relative h-[72px] w-32 shrink-0 overflow-hidden rounded-lg bg-deep outline-offset-0 transition ${i === item ? "ring-2 ring-inset ring-replay" : "opacity-60 hover:opacity-100"}`}>
+                    {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" loading="lazy" className={`h-full w-full object-cover ${i === item ? "rounded-lg border-2 border-replay" : ""}`} />}
+                    {i.meta && <span className="num absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[11px] text-white">{clock(i.meta.secs)}</span>}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </Dialog>
+      {mode === "delete" && <Delete items={[item]} close={() => setMode("")} done={deleted} fail={fail} />}
+    </>
+  );
+}

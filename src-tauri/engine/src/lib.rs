@@ -2,6 +2,7 @@
 //! buffer folder. Clips and recordings are both cut from those segments.
 pub mod audio;
 pub mod config;
+pub mod edit;
 pub mod engine;
 pub mod export;
 pub mod ff;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { clock, useDevices, type Item, type Settings, type Status } from "./api";
+import { clock, keys, useMics, type Item, type Settings, type Status } from "./api";
 import { Card } from "./Library";
 import { Button, Icon, Select, Switch } from "./ui";
 
@@ -12,7 +12,7 @@ const PICK = "w-36 max-[1099px]:w-28 max-[959px]:w-24";
 
 function Source({ icon, name, on, set, level, device, pick, options }: {
   icon: "speaker" | "mic"; name: string; on: boolean; set: (v: boolean) => void; level: number;
-  device: string; pick: (v: string) => void; options: [string, string][];
+  device?: string; pick?: (v: string) => void; options?: [string, string][];
 }) {
   return (
     <section aria-label={name} className={`${CARD} bg-panel`}>
@@ -23,7 +23,7 @@ function Source({ icon, name, on, set, level, device, pick, options }: {
           <div className="h-full origin-left rounded-full bg-good transition-transform duration-200" style={{ transform: `scaleX(${on ? Math.sqrt(Math.min(level, 1)) : 0})` }} />
         </div>
       </div>
-      <Select compact className={PICK} label={`${name} device`} value={device} set={pick} options={options} />
+      {pick && options && <Select compact className={PICK} label={`${name} device`} value={device ?? ""} set={pick} options={options} />}
       <Switch on={on} set={set} label={name} />
     </section>
   );
@@ -35,7 +35,7 @@ export function Home({ st, s, items, update, record, open, go }: {
 }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
-  const mics = useDevices("mics", "Default"), speakers = useDevices("speakers", "Default");
+  const mics = useMics("Default");
   const rec = st.recordingSince !== null;
   const names: Record<string, string> = { nvenc: "NVIDIA encoder", amf: "AMD encoder", qsv: "Intel encoder", x264: "CPU encoder" };
   const presets = PRESETS.includes(s.replaySecs) ? PRESETS : [...PRESETS, s.replaySecs].sort((a, b) => a - b);
@@ -47,7 +47,7 @@ export function Home({ st, s, items, update, record, open, go }: {
           <span className={`${ICON} ${s.replayOn ? "text-replay" : "text-dim"}`}><Icon name="replay" size={24} /></span>
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-semibold">Instant replay</h2>
-            <p className="truncate text-dim">{s.hotkeyClip || "No hotkey"}</p>
+            <p className="truncate text-dim">{keys(s.hotkeyClip) || "No hotkey"}</p>
           </div>
           <Select compact className={PICK} label="Clip length" value={s.replaySecs} set={(v) => update({ replaySecs: +v })} options={presets.map((p) => [p, p < 60 ? `${p} sec` : p % 60 ? clock(p) : `${p / 60} min`])} />
           <Switch on={s.replayOn} set={(v) => update({ replayOn: v })} label="Instant replay" />
@@ -60,10 +60,10 @@ export function Home({ st, s, items, update, record, open, go }: {
           </span>
           <span className="min-w-0 flex-1">
             <span className="num block truncate font-semibold">{rec ? `Stop recording ${clock((now - st.recordingSince!) / 1000)}` : "Start recording"}</span>
-            <span className={`block truncate ${rec ? "opacity-75" : "text-dim"}`}>{s.hotkeyRecord || "No hotkey"}</span>
+            <span className={`block truncate ${rec ? "opacity-75" : "text-dim"}`}>{keys(s.hotkeyRecord) || "No hotkey"}</span>
           </span>
         </button>
-        <Source icon="speaker" name="PC sound" on={s.systemOn} set={(v) => update({ systemOn: v })} level={st.systemLevel} device={s.systemDevice} pick={(v) => update({ systemDevice: v })} options={speakers(s.systemDevice)} />
+        <Source icon="speaker" name="PC sound" on={s.systemOn} set={(v) => update({ systemOn: v })} level={st.systemLevel} />
         <Source icon="mic" name="Microphone" on={s.micOn} set={(v) => update({ micOn: v })} level={st.micLevel} device={s.micDevice} pick={(v) => update({ micDevice: v })} options={mics(s.micDevice)} />
       </div>
 
@@ -86,7 +86,7 @@ export function Home({ st, s, items, update, record, open, go }: {
         {items.length ? (
           <div className="grid grid-cols-3 gap-4">{items.slice(0, 3).map((i) => <Card key={i.path} item={i} open={() => open(i)} />)}</div>
         ) : (
-          <p className="rounded-xl border border-dashed border-line px-6 py-8 text-center text-dim">Your clips and recordings show up here. {s.hotkeyClip ? `Press ${s.hotkeyClip} in a game to save the first one.` : ""}</p>
+          <p className="rounded-xl border border-dashed border-line px-6 py-8 text-center text-dim">Your clips and recordings show up here. {s.hotkeyClip ? `Press ${keys(s.hotkeyClip)} in a game to save the first one.` : ""}</p>
         )}
       </section>
     </div>

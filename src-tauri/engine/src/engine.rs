@@ -177,7 +177,6 @@ impl Engine {
         self.ctl.system.store(s.system_on, Relaxed);
         self.ctl.mic.store(s.mic_on, Relaxed);
         *self.ctl.mic_device.lock().unwrap() = s.mic_device.clone();
-        *self.ctl.system_device.lock().unwrap() = s.system_device.clone();
         self.mixer.test_gain.store(s.mic_volume, Relaxed);
         self.mixer.system_gain.store(if s.system_on { s.system_volume } else { 0 }, Relaxed);
         self.mixer.mic_gain.store(if s.mic_on { s.mic_volume } else { 0 }, Relaxed);

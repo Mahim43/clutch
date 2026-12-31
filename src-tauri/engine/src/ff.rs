@@ -70,7 +70,7 @@ pub fn format_of(s: &Settings, m: &Monitor, p: &Plan) -> Format {
     }
 }
 
-fn encoder_args(enc: &str, codec: &str, mbps: u32, fps: u32) -> Vec<String> {
+pub(crate) fn encoder_args(enc: &str, codec: &str, mbps: u32, fps: u32) -> Vec<String> {
     let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut a = match enc {
         "nvenc" => v(&["-c:v", &format!("{codec}_nvenc"), "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-forced-idr", "1", "-no-scenecut", "1"]),
@@ -207,6 +207,10 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub audio_tracks: u32,
+    pub fps: f64,
+    /// Of the picture, in kbit/s. 0 if the file does not say.
+    pub kbps: u32,
+    pub hevc: bool,
 }
 
 pub fn info(ffmpeg: &Path, file: &Path) -> Option<Info> {
@@ -226,6 +230,15 @@ fn parse_info(log: &str) -> Option<Info> {
         if l.contains("Audio:") {
             i.audio_tracks += 1;
         } else if l.contains("Video:") && i.width == 0 {
+            i.hevc = l.contains("Video: hevc");
+            for part in l.split(',') {
+                let mut w = part.split_whitespace();
+                match (w.next().and_then(|n| n.parse::<f64>().ok()), w.next()) {
+                    (Some(n), Some("fps")) => i.fps = n,
+                    (Some(n), Some("kb/s")) => i.kbps = n as u32,
+                    _ => {}
+                }
+            }
             for tok in l.split([' ', ',']) {
                 if let Some((w, h)) = tok.split_once('x') {
                     if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
@@ -239,9 +252,9 @@ fn parse_info(log: &str) -> Option<Info> {
     Some(i)
 }
 
-pub fn thumbnail(ffmpeg: &Path, file: &Path, at: f64, out: &Path) -> Result<(), String> {
+pub fn thumbnail(ffmpeg: &Path, file: &Path, at: f64, width: u32, out: &Path) -> Result<(), String> {
     let (f, o) = (file.to_string_lossy(), out.to_string_lossy());
-    run(ffmpeg, &["-v", "error", "-ss", &format!("{at:.2}"), "-i", &f, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-update", "1", "-y", &o]).map(|_| ())
+    run(ffmpeg, &["-v", "error", "-ss", &format!("{at:.2}"), "-i", &f, "-frames:v", "1", "-vf", &format!("scale={width}:-2"), "-q:v", "4", "-update", "1", "-y", &o]).map(|_| ())
 }
 
 pub fn find_ffmpeg(beside: &Path) -> PathBuf {
@@ -286,7 +299,7 @@ mod tests {
 
     #[test]
     fn reads_header() {
-        let i = parse_info("  Duration: 00:02:01.50, start: 0\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv), 1920x1080 [SAR 1:1], 60 fps\n  Stream #0:1: Audio: aac").unwrap();
-        assert_eq!(i, Info { seconds: 121.5, width: 1920, height: 1080, audio_tracks: 1 });
+        let i = parse_info("  Duration: 00:02:01.50, start: 0\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv), 1920x1080 [SAR 1:1], 40012 kb/s, 60 fps, 60 tbr\n  Stream #0:1: Audio: aac").unwrap();
+        assert_eq!(i, Info { seconds: 121.5, width: 1920, height: 1080, audio_tracks: 1, fps: 60.0, kbps: 40012, hevc: false });
     }
 }

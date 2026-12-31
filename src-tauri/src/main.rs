@@ -9,13 +9,13 @@ use clutch_engine::{
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -27,6 +27,9 @@ struct App {
     config: PathBuf,
     hotkey_errors: Mutex<Vec<String>>,
     update: Mutex<Option<update::Update>>,
+    /// An edit is being written, and whether it should stop.
+    editing: AtomicBool,
+    stop_edit: AtomicBool,
 }
 
 type Res<T> = Result<T, String>;
@@ -50,7 +53,7 @@ fn settings(app: State<App>) -> Settings {
 }
 
 #[tauri::command(async)]
-fn save_settings(handle: AppHandle, app: State<App>, settings: Settings) -> Res<Settings> {
+fn save_settings(handle: AppHandle, window: tauri::WebviewWindow, app: State<App>, settings: Settings) -> Res<Settings> {
     let old = app.engine.settings();
     for d in [&settings.output_dir, &settings.buffer_dir] {
         if !d.is_absolute() {
@@ -61,7 +64,8 @@ fn save_settings(handle: AppHandle, app: State<App>, settings: Settings) -> Res<
     app.engine.set_settings(settings);
     let now = app.engine.settings();
     now.save(&app.config).map_err(|e| format!("Settings could not be saved: {e}"))?;
-    if (&old.hotkey_clip, &old.hotkey_record, &old.hotkey_replay) != (&now.hotkey_clip, &now.hotkey_record, &now.hotkey_replay) {
+    let keys = |s: &Settings| [s.hotkey_clip.clone(), s.hotkey_record.clone(), s.hotkey_replay.clone(), s.hotkey_overlay.clone()];
+    if keys(&old) != keys(&now) {
         register_hotkeys(&handle);
     }
     if old.start_with_windows != now.start_with_windows {
@@ -73,6 +77,8 @@ fn save_settings(handle: AppHandle, app: State<App>, settings: Settings) -> Res<
         let _ = handle.asset_protocol_scope().allow_directory(&now.output_dir, true);
         let _ = handle.emit("library", ());
     }
+    // The main window and the overlay both show these. The sender knows already.
+    let _ = handle.emit("settings", window.label());
     Ok(now)
 }
 
@@ -84,11 +90,6 @@ fn monitors() -> Vec<sys::Monitor> {
 #[tauri::command(async)]
 fn mics() -> Vec<sys::Device> {
     sys::mics()
-}
-
-#[tauri::command(async)]
-fn speakers() -> Vec<sys::Device> {
-    sys::speakers()
 }
 
 #[tauri::command]
@@ -146,6 +147,42 @@ fn library_delete(app: State<App>, paths: Vec<PathBuf>) -> Res<()> {
 fn library_favorite(app: State<App>, path: PathBuf, on: bool) -> Res<()> {
     library::owned(&app.engine.settings().output_dir, &path)?;
     app.library.favorite(&path, on)
+}
+
+#[tauri::command(async)]
+fn library_strip(app: State<App>, path: PathBuf) -> Res<Vec<PathBuf>> {
+    app.library.strip(&app.engine.settings().output_dir, &path)
+}
+
+#[tauri::command(async)]
+fn library_edit(handle: AppHandle, app: State<App>, path: PathBuf, parts: Vec<(f64, f64)>, replace: bool) -> Res<PathBuf> {
+    if app.editing.swap(true, Relaxed) {
+        return Err("Another edit is still being saved".into());
+    }
+    app.stop_edit.store(false, Relaxed);
+    let mut shown = 0;
+    let r = app.library.edit(&app.engine.settings().output_dir, &path, &parts, replace, &app.engine.status().encoders, &app.stop_edit, &mut |p| {
+        let pct = (p * 100.0) as u32;
+        if pct != shown {
+            shown = pct;
+            let _ = handle.emit("edit-progress", pct);
+        }
+    });
+    app.editing.store(false, Relaxed);
+    let _ = handle.emit("library", ());
+    // Nobody is looking, so say it in the corner.
+    if !["main", "overlay"].iter().any(|w| handle.get_webview_window(w).is_some_and(|w| w.is_visible().unwrap_or(false))) {
+        match &r {
+            Ok(_) => toast(&handle, "good", "Edited clip saved", ""),
+            Err(e) => toast(&handle, "error", "Edited clip not saved", e),
+        }
+    }
+    r
+}
+
+#[tauri::command]
+fn library_edit_stop(app: State<App>) {
+    app.stop_edit.store(true, Relaxed);
 }
 
 /// Show a file in Explorer, or open it in the default player.
@@ -231,7 +268,7 @@ fn register_hotkeys(handle: &AppHandle) {
     let gs = handle.global_shortcut();
     let _ = gs.unregister_all();
     let mut errors = vec![];
-    for (id, keys) in [("clip", s.hotkey_clip), ("record", s.hotkey_record), ("replay", s.hotkey_replay)] {
+    for (id, keys) in [("clip", s.hotkey_clip), ("record", s.hotkey_record), ("replay", s.hotkey_replay), ("overlay", s.hotkey_overlay)] {
         if keys.is_empty() {
             continue;
         }
@@ -251,6 +288,9 @@ fn register_hotkeys(handle: &AppHandle) {
 }
 
 fn hotkey(h: &AppHandle, id: &str) {
+    if id == "overlay" {
+        return toggle_overlay(h);
+    }
     let app = h.state::<App>();
     let r = match id {
         "clip" => app.engine.save_clip(),
@@ -334,6 +374,57 @@ fn on_event(h: &AppHandle, ev: Event) {
     }
 }
 
+/// The side menu over the game. It fills the captured screen, see-through, so a
+/// click next to the menu can close it.
+fn toggle_overlay(h: &AppHandle) {
+    let Some(w) = h.get_webview_window("overlay") else { return };
+    if w.is_visible().unwrap_or(false) {
+        // It slides out first and then calls `overlay_hide`.
+        let _ = w.emit_to("overlay", "overlay", false);
+        return;
+    }
+    let s = h.state::<App>().engine.settings();
+    let mons = sys::monitors();
+    if let Some(m) = mons.iter().find(|m| m.id == s.monitor).or(mons.first()) {
+        let _ = w.set_position(PhysicalPosition::new(m.x, m.y));
+        let _ = w.set_size(PhysicalSize::new(m.width, m.height));
+    }
+    sys::remember_front();
+    let _ = w.show();
+    let _ = w.set_focus();
+    let _ = w.emit_to("overlay", "overlay", true);
+}
+
+#[tauri::command(async)]
+fn overlay_hide(handle: AppHandle) {
+    if let Some(w) = handle.get_webview_window("overlay") {
+        sys::give_front_back();
+        let _ = w.hide();
+    }
+}
+
+/// From the overlay to a page of the main window.
+#[tauri::command(async)]
+fn open_main(handle: AppHandle, page: String) {
+    if let Some(w) = handle.get_webview_window("overlay") {
+        let _ = w.hide();
+    }
+    let _ = handle.emit_to("main", "page", page);
+    show_main(&handle);
+}
+
+/// Hide the window and start its page over: videos stop, and it opens on the
+/// first page next time.
+fn close_main(h: &AppHandle) {
+    if let Some(w) = h.get_webview_window("main") {
+        let _ = w.hide();
+        let _ = w.eval("location.reload()");
+    }
+    // The page may have been waiting for a new hotkey.
+    let h = h.clone();
+    std::thread::spawn(move || register_hotkeys(&h));
+}
+
 fn show_main(h: &AppHandle) {
     if let Some(w) = h.get_webview_window("main") {
         let _ = w.unminimize();
@@ -383,7 +474,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         on_event(&h2, ev)
     }));
-    app.manage(App { engine, library, config, hotkey_errors: Mutex::default(), update: Mutex::default() });
+    app.manage(App { engine, library, config, hotkey_errors: Mutex::default(), update: Mutex::default(), editing: Default::default(), stop_edit: Default::default() });
 
     let hidden = std::env::args().any(|a| a == "--hidden");
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -418,6 +509,27 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     _toast.set_ignore_cursor_events(true)?;
 
+    let overlay = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
+        .title("Clutch overlay")
+        .inner_size(1280.0, 720.0)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .visible(false)
+        .build()?;
+    let h4 = h.clone();
+    overlay.on_window_event(move |ev| {
+        // Alt+F4 only closes the menu.
+        if let WindowEvent::CloseRequested { api, .. } = ev {
+            api.prevent_close();
+            let _ = h4.emit_to("overlay", "overlay", false);
+        }
+    });
+
     register_hotkeys(&h);
     watch_updates(h.clone());
 
@@ -427,9 +539,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             api.prevent_close();
             h3.state::<App>().engine.set_mic_test(false);
             if h3.state::<App>().engine.settings().close_to_tray {
-                if let Some(w) = h3.get_webview_window("main") {
-                    let _ = w.hide();
-                }
+                close_main(&h3);
             } else {
                 quit(&h3);
             }
@@ -437,7 +547,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let menu = Menu::with_items(app, &[&item("open", "Open Clutch")?, &item("clip", "Save clip")?, &item("record", "Start or stop recording")?, &item("quit", "Quit")?])?;
+    let menu = Menu::with_items(app, &[&item("open", "Open Clutch")?, &item("overlay", "Open side menu")?, &item("clip", "Save clip")?, &item("record", "Start or stop recording")?, &item("quit", "Quit")?])?;
     TrayIconBuilder::new()
         .icon(app.default_window_icon().unwrap().clone())
         .tooltip("Clutch")
@@ -468,8 +578,9 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
-            status, settings, save_settings, monitors, mics, speakers, mic_test, pause_hotkeys, save_clip, toggle_recording, pick_folder,
-            library_list, library_rename, library_delete, library_favorite, library_open, open_output,
+            status, settings, save_settings, monitors, mics, mic_test, pause_hotkeys, save_clip, toggle_recording, pick_folder,
+            library_list, library_rename, library_delete, library_favorite, library_open, library_strip, library_edit, library_edit_stop, open_output,
+            overlay_hide, open_main,
             version, report, update_found, update_check, update_install
         ])
         .run(tauri::generate_context!())

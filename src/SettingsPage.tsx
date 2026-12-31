@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { bytes, call, clock, useDevices, type Monitor, type Settings, type Status } from "./api";
+import { bytes, call, clock, keys as shown, useMics, type Monitor, type Settings, type Status } from "./api";
 import { UpdateRow } from "./Updates";
 import { Button, Select, Slider, Switch } from "./ui";
 
@@ -43,7 +43,7 @@ function Hotkey({ value, set, label, taken, failed }: { value: string; set: (v: 
   return (
     <div className="flex items-center gap-2">
       {(note || failed) && <span className="text-[13px] text-rec">{note || "Another app uses this"}</span>}
-      <Button aria-label={`${label}: ${value || "not set"}`} onClick={() => { setNote(""); setListening(!listening); }} onBlur={() => setListening(false)} className={`min-w-36 ${listening ? "ring-2 ring-replay" : ""}`}>{listening ? "Press keys" : value || "Not set"}</Button>
+      <Button aria-label={`${label}: ${shown(value) || "not set"}`} onClick={() => { setNote(""); setListening(!listening); }} onBlur={() => setListening(false)} className={`min-w-36 ${listening ? "ring-2 ring-replay" : ""}`}>{listening ? "Press keys" : shown(value) || "Not set"}</Button>
       {value && <Button tone="ghost" onClick={() => set("")}>Clear</Button>}
     </div>
   );
@@ -71,7 +71,7 @@ function MicTest({ st, systemOn, fail }: { st: Status; systemOn: boolean; fail: 
 
 export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status; update: (p: Partial<Settings>) => void; fail: (e: unknown) => void }) {
   const [mons, setMons] = useState<Monitor[]>([]);
-  const mics = useDevices("mics"), speakers = useDevices("speakers");
+  const mics = useMics();
   const [copied, setCopied] = useState(false);
   useEffect(() => { call<Monitor[]>("monitors").then(setMons, fail); }, []);
   const mon = mons.find((m) => m.id === s.monitor) ?? mons[0];
@@ -79,7 +79,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
   const perHour = (s.bitrateMbps * 1e6 / 8) * 3600, buffer = (s.bitrateMbps * 1e6 / 8) * s.replaySecs;
   const enc: [string, string][] = [["auto", "Automatic"], ["nvenc", "NVIDIA (NVENC)"], ["amf", "AMD (AMF)"], ["qsv", "Intel (Quick Sync)"], ["x264", "CPU (x264)"]];
   const folder = (key: "outputDir" | "bufferDir") => call<string | null>("pick_folder", { from: s[key] }).then((p) => p && update({ [key]: p }), fail);
-  const keys = [s.hotkeyClip, s.hotkeyRecord, s.hotkeyReplay];
+  const keys = [s.hotkeyClip, s.hotkeyRecord, s.hotkeyReplay, s.hotkeyOverlay];
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-7 p-7">
@@ -92,7 +92,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
       </Group>
 
       <Group title="Hotkeys">
-        {([["Save a clip", "hotkeyClip", "clip"], ["Start or stop recording", "hotkeyRecord", "record"], ["Turn replay on or off", "hotkeyReplay", "replay"]] as const).map(([n, k, id]) => (
+        {([["Save a clip", "hotkeyClip", "clip"], ["Start or stop recording", "hotkeyRecord", "record"], ["Turn replay on or off", "hotkeyReplay", "replay"], ["Open the side menu", "hotkeyOverlay", "overlay"]] as const).map(([n, k, id]) => (
           <Row key={k} name={n}><Hotkey label={n} value={s[k]} set={(v) => update({ [k]: v })} taken={keys.filter((x) => x && x !== s[k])} failed={st.hotkeyErrors.includes(id)} /></Row>
         ))}
       </Group>
@@ -111,10 +111,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
 
       <Group title="Audio">
         <Row name="PC sound"><Switch label="PC sound" on={s.systemOn} set={(v) => update({ systemOn: v })} /></Row>
-        {s.systemOn && <>
-          <Row name="PC sound to record"><Select label="PC sound to record" value={s.systemDevice} set={(v) => update({ systemDevice: v })} options={speakers(s.systemDevice)} /></Row>
-          <Row name="PC sound volume"><Slider label="PC sound volume" mark={100} min={0} max={200} step={5} value={s.systemVolume} set={(v) => update({ systemVolume: v })} show={(v) => `${v}%`} /></Row>
-        </>}
+        {s.systemOn && <Row name="PC sound volume"><Slider label="PC sound volume" mark={100} min={0} max={200} step={5} value={s.systemVolume} set={(v) => update({ systemVolume: v })} show={(v) => `${v}%`} /></Row>}
         <Row name="Microphone"><Switch label="Microphone" on={s.micOn} set={(v) => update({ micOn: v })} /></Row>
         {s.micOn && <>
           <Row name="Microphone to use"><Select label="Microphone to use" value={s.micDevice} set={(v) => update({ micDevice: v })} options={mics(s.micDevice)} /></Row>

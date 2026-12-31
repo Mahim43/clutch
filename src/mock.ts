@@ -15,11 +15,11 @@ export const mockSrc = (p: string) => {
 
 let settings: Settings = {
   version: 2, replayOn: !location.search.includes("fresh"), replaySecs: 120, monitor: "", height: 0, fps: 60, bitrateMbps: 40, codec: "h264", encoder: "auto", cursor: true,
-  systemOn: true, systemVolume: 100, micOn: true, micVolume: 100, micDevice: "", systemDevice: "", separateTracks: false, audioKbps: 192,
+  systemOn: true, systemVolume: 100, micOn: true, micVolume: 100, micDevice: "", separateTracks: false, audioKbps: 192,
   outputDir: "C:\\Users\\you\\Videos\\Clutch", bufferDir: "C:\\Users\\you\\AppData\\Local\\fun.clutch.app\\buffer", clipsLimitGb: 0,
-  hotkeyClip: "Alt+F8", hotkeyRecord: "Alt+F7", hotkeyReplay: "", notify: true, startWithWindows: false, closeToTray: true,
+  hotkeyClip: "Alt+F8", hotkeyRecord: "Alt+F7", hotkeyReplay: "", hotkeyOverlay: "Alt+Backquote", notify: true, startWithWindows: false, closeToTray: true,
 };
-let testing = false;
+let testing = false, stopEdit = false;
 let since: number | null = null;
 const born = Date.now() - 95_000;
 const item = (name: string, kind: Item["kind"], hoursAgo: number, secs: number, favorite = false): Item => ({
@@ -57,7 +57,18 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
       return new Promise(() => {});
     case "monitors": return [{ id: "\\\\.\\DISPLAY1", width: 2560, height: 1440, hz: 165, primary: true }, { id: "\\\\.\\DISPLAY2", width: 1920, height: 1080, hz: 60, primary: false }];
     case "mics": return [{ id: "a", name: "Headset Microphone (USB Audio)" }, { id: "b", name: "Webcam (HD Camera)" }];
-    case "speakers": return [{ id: "s", name: "Speakers (Realtek Audio)" }, { id: "h", name: "Headphones (USB Audio)" }];
+    case "library_strip": return Array.from({ length: 12 }, (_, i) => `${a.path}#${i}`);
+    case "library_edit": {
+      stopEdit = false;
+      for (let p = 0; p <= 100; p += 5) { await new Promise((r) => setTimeout(r, 40)); if (stopEdit) throw "Cancelled"; emit("edit-progress", p); }
+      const old = items.find((i) => i.path === a.path)!, secs = a.parts.reduce((n: number, p: number[]) => n + p[1] - p[0], 0);
+      (window as any).lastEdit = a;
+      if (a.replace) { items = items.map((i) => (i === old ? { ...i, modified: t, meta: { ...i.meta!, secs } } : i)); return a.path; }
+      items = [item(`${old.name} (edited)`, old.kind, 0, secs), ...items];
+      return items[0].path;
+    }
+    case "library_edit_stop": stopEdit = true; return;
+    case "overlay_hide": case "open_main": (window as any).lastCall = [cmd, a]; return;
     case "mic_test": testing = a.on; return;
     case "save_clip": {
       emit("engine", { kind: "saving", what: "clip" });

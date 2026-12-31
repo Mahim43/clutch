@@ -35,7 +35,6 @@ pub struct AudioControl {
     pub system: AtomicBool,
     pub mic: AtomicBool,
     pub mic_device: Mutex<String>,
-    pub system_device: Mutex<String>,
     /// Play the microphone back so its owner can hear it.
     pub test: AtomicBool,
     pub test_error: Mutex<Option<String>>,
@@ -155,12 +154,36 @@ mod win {
         out
     }
 
+    /// The window that was in front when the overlay opened.
+    static BEHIND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    fn owner(w: HWND) -> u32 {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+        pid
+    }
+    pub fn remember_front() {
+        let w = unsafe { GetForegroundWindow() };
+        BEHIND.store(if owner(w) == std::process::id() { 0 } else { w.0 as isize }, Relaxed);
+    }
+    /// Put the game back in front when the overlay closes.
+    pub fn give_front_back() {
+        let w = BEHIND.swap(0, Relaxed);
+        // Not if the user has already moved on to another program.
+        let front = owner(unsafe { GetForegroundWindow() });
+        if w != 0 && (front == 0 || front == std::process::id()) {
+            let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(HWND(w as _)) };
+        }
+    }
+
     /// Program name of the window in front, such as `VALORANT-Win64-Shipping`.
     pub fn foreground_app() -> Option<String> {
         unsafe {
-            let w: HWND = GetForegroundWindow();
-            let mut pid = 0;
-            GetWindowThreadProcessId(w, Some(&mut pid));
+            let mut pid = owner(GetForegroundWindow());
+            if pid == std::process::id() {
+                // Behind the overlay is the program that is meant.
+                pid = owner(HWND(BEHIND.load(Relaxed) as _));
+            }
             if pid == 0 || pid == std::process::id() {
                 return None;
             }
@@ -243,9 +266,6 @@ mod win {
 
     pub fn mics() -> Vec<Device> {
         devices(eCapture)
-    }
-    pub fn speakers() -> Vec<Device> {
-        devices(eRender)
     }
 
     fn devices(flow: EDataFlow) -> Vec<Device> {
@@ -345,15 +365,15 @@ mod win {
         const DELAY: u64 = audio::RATE / 10;
         const QUEUE: u32 = audio::RATE as u32 / 25;
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let wish = ctl.system_device.lock().unwrap().clone();
-        let client: IAudioClient = device(&en, &wish, false)?.Activate(CLSCTX_ALL, None)?;
+        let dev = device(&en, "", false)?;
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
         client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1_000_000, 0, &stereo(), None)?;
         let out: IAudioRenderClient = client.GetService()?;
         client.Start()?;
         *ctl.test_error.lock().unwrap() = None;
         let mut at = 0u64;
         let mut frames = vec![];
-        while ctl.test.load(Relaxed) && *ctl.system_device.lock().unwrap() == wish {
+        while ctl.test.load(Relaxed) {
             let n = QUEUE.saturating_sub(client.GetCurrentPadding()?);
             if n > 0 {
                 let due = audio::frame_at(Instant::now()).saturating_sub(DELAY);
@@ -392,8 +412,9 @@ mod win {
     /// Capture until the source is switched off or the default device changes.
     unsafe fn capture(mixer: &Mixer, ctl: &AudioControl, mic: bool) -> windows::core::Result<()> {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let chosen = if mic { &ctl.mic_device } else { &ctl.system_device };
-        let wish = chosen.lock().unwrap().clone();
+        // PC sound always follows the default output of Windows.
+        let chosen = || if mic { ctl.mic_device.lock().unwrap().clone() } else { String::new() };
+        let wish = chosen();
         let dev = device(&en, &wish, mic)?;
         let id = device_id(&dev)?;
         let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
@@ -458,7 +479,7 @@ mod win {
             }
             if checked.elapsed() > Duration::from_secs(1) {
                 checked = Instant::now();
-                if *chosen.lock().unwrap() != wish || device_id(&device(&en, &wish, mic)?)? != id {
+                if chosen() != wish || device_id(&device(&en, &wish, mic)?)? != id {
                     break;
                 }
             }
@@ -495,9 +516,8 @@ mod stub {
     pub fn mics() -> Vec<Device> {
         vec![]
     }
-    pub fn speakers() -> Vec<Device> {
-        vec![]
-    }
+    pub fn remember_front() {}
+    pub fn give_front_back() {}
     pub fn nudge(_: i32, _: i32) {}
     pub fn foreground_app() -> Option<String> {
         None

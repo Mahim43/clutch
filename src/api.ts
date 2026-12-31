@@ -6,9 +6,9 @@ import { mockInvoke, mockListen, mockSrc } from "./mock";
 export interface Settings {
   version: number; replayOn: boolean; replaySecs: number; monitor: string; height: number; fps: number; bitrateMbps: number;
   codec: string; encoder: string; cursor: boolean;
-  systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string; systemDevice: string;
+  systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string;
   separateTracks: boolean; audioKbps: number; outputDir: string; bufferDir: string; clipsLimitGb: number;
-  hotkeyClip: string; hotkeyRecord: string; hotkeyReplay: string;
+  hotkeyClip: string; hotkeyRecord: string; hotkeyReplay: string; hotkeyOverlay: string;
   notify: boolean; startWithWindows: boolean; closeToTray: boolean;
 }
 export interface Status {
@@ -32,7 +32,7 @@ export type EngineEvent =
   | { kind: "problem"; message: string };
 
 // In a plain browser (vite dev) the window runs against made-up data.
-const real = "__TAURI_INTERNALS__" in window;
+export const real = "__TAURI_INTERNALS__" in window;
 export const call = <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> =>
   real ? invoke<T>(cmd, args) : (mockInvoke(cmd, args) as Promise<T>);
 export const fileSrc = (p: string) => (real ? convertFileSrc(p) : mockSrc(p));
@@ -43,11 +43,15 @@ export function on<T>(event: string, fn: (p: T) => void): () => void {
   return () => void off.then((f) => f());
 }
 
-/** Microphones or speakers, for a drop-down. */
-export function useDevices(cmd: "mics" | "speakers", label = "Windows default"): (chosen: string) => [string, string][] {
+/** Which of the two windows this page is in. */
+export const here = location.pathname.includes("overlay") ? "overlay" : "main";
+export const keys = (k: string) => k.replace("Backquote", "~");
+
+/** Microphones, for a drop-down. */
+export function useMics(label = "Windows default"): (chosen: string) => [string, string][] {
   const [list, setList] = useState<Device[]>([]);
   useEffect(() => {
-    const load = () => void call<Device[]>(cmd).then(setList, () => {});
+    const load = () => void call<Device[]>("mics").then(setList, () => {});
     load();
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);

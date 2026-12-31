@@ -19,6 +19,12 @@ const paths = {
   close: "M6 6l12 12M18 6 6 18",
   scissors: "M8.5 8.5 20 18M8.5 15.5 20 6M6 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
   speaker: "M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
+  back: "m14 6-6 6 6 6",
+  next: "m10 6 6 6-6 6",
+  undo: "M9 7 4 12l5 5M4 12h10a6 6 0 0 1 0 12",
+  redo: "m15 7 5 5-5 5M20 12H10a6 6 0 0 0 0 12",
+  plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   mic: "M12 4a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 4M6 11.5a6 6 0 0 0 12 0M12 17.5V21",
 };
 export const Icon = ({ name, size = 18, fill }: { name: keyof typeof paths; size?: number; fill?: boolean }) => (
@@ -36,6 +42,11 @@ export function Button({ tone = "plain", className = "", ...p }: { tone?: "plain
   }[tone];
   return <button type="button" className={`inline-flex items-center justify-center gap-2 rounded-lg px-3.5 h-9 transition active:scale-[0.97] disabled:opacity-40 disabled:active:scale-100 ${t} ${className}`} {...p} />;
 }
+
+/** Red, so the way out is easy to find. */
+export const CloseButton = ({ onClick, label = "Close" }: { onClick: () => void; label?: string }) => (
+  <button type="button" aria-label={label} title={label} onClick={onClick} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-rec text-[#2b0507] transition hover:brightness-115 active:scale-90"><Icon name="close" size={20} /></button>
+);
 
 export function Switch({ on, set, label }: { on: boolean; set: (v: boolean) => void; label: string }) {
   return (
@@ -113,28 +124,30 @@ export function Select({ value, set, options, label, compact, className = "" }: 
 }
 
 /** Moves freely while dragging and reports the value once it is let go. */
-export function Slider({ value, set, min, max, step = 1, label, show, mark }: { value: number; set: (v: number) => void; min: number; max: number; step?: number; label: string; show: (v: number) => string; mark?: number }) {
+export function Slider({ value, set, min, max, step = 1, label, show, mark, wide }: { value: number; set: (v: number) => void; min: number; max: number; step?: number; label: string; show: (v: number) => string; mark?: number; wide?: boolean }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const done = () => v !== value && set(v);
   return (
     <div className="flex items-center gap-3">
-      <span className="relative flex">
+      <span className={`relative flex ${wide ? "flex-1" : ""}`}>
         {mark !== undefined && <span aria-hidden="true" className="pointer-events-none absolute top-full h-1.5 w-0.5 -translate-x-1/2 rounded-full bg-dim" style={{ left: `calc(8px + (100% - 16px) * ${(mark - min) / (max - min)})` }} />}
-      <input type="range" aria-label={label} aria-valuetext={show(v)} min={min} max={max} step={step} value={v} className="w-52"
+      <input type="range" aria-label={label} aria-valuetext={show(v)} min={min} max={max} step={step} value={v} className={wide ? "w-full" : "w-52"}
         style={{ "--fill": `${((v - min) / (max - min)) * 100}%` } as React.CSSProperties}
         onChange={(e) => setV(+e.target.value)} onPointerUp={done} onKeyUp={done} onBlur={done} />
       </span>
-      <span className="num w-20 text-right text-dim">{show(v)}</span>
+      <span className={`num ${wide ? "w-11" : "w-20"} text-right text-dim`}>{show(v)}</span>
     </div>
   );
 }
 
-export function Dialog({ title, close, locked, children }: { title: string; close: () => void; locked?: boolean; children: ReactNode }) {
+/** `ask` may hold back a close, to warn about unsaved work first. */
+export function Dialog({ title, close, locked, ask, children }: { title: string; close: () => void; locked?: boolean; ask?: (then: () => void) => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); ref.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
   return (
-    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => (locked || document.fullscreenElement) && e.preventDefault()} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl max-h-none max-w-none overflow-hidden bg-panel p-0 text-ink backdrop:bg-black/65">
+    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => { if (locked || document.fullscreenElement) e.preventDefault(); else if (ask) { e.preventDefault(); ask(close); } }}
+      onClick={(e) => e.target === ref.current && (ask ? ask(close) : close())} className="rise m-auto rounded-2xl outline-none max-h-none max-w-none overflow-hidden bg-panel p-0 text-ink backdrop:bg-black/65">
       {children}
     </dialog>
   );

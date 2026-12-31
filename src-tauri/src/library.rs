@@ -1,5 +1,5 @@
 //! Finished files on disk, plus the small facts we keep about them.
-use clutch_engine::{config::write_atomic, ff};
+use clutch_engine::{config::write_atomic, edit, export::free_path, ff, sys};
 use serde::{Deserialize, Serialize};
 use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::hash::{Hash, Hasher};
@@ -124,7 +124,7 @@ impl Library {
                     let info = ff::info(&me.ffmpeg, &i.path).unwrap_or_default();
                     // Clips end on the moment that mattered, so show that.
                     let at = if i.kind == "clip" { (info.seconds - 5.0).max(0.0) } else { info.seconds / 3.0 };
-                    let thumb = ff::thumbnail(&me.ffmpeg, &i.path, at, &jpg).is_ok().then_some(jpg);
+                    let thumb = ff::thumbnail(&me.ffmpeg, &i.path, at, 480, &jpg).is_ok().then_some(jpg);
                     let meta = Meta { secs: info.seconds, width: info.width, height: info.height, thumb };
                     let _ = write_atomic(&base.with_extension("json"), &serde_json::to_vec(&meta).unwrap());
                     me.scanning.store(false, SeqCst);
@@ -136,6 +136,51 @@ impl Library {
             });
         }
         items
+    }
+
+    /// Small pictures spread over the file, for the editor's timeline.
+    pub fn strip(&self, root: &Path, path: &Path) -> Result<Vec<PathBuf>, String> {
+        const COUNT: usize = 12;
+        owned(root, path)?;
+        let m = path.metadata().map_err(|e| e.to_string())?;
+        let modified = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+        let base = self.cache_base(path, m.len(), modified);
+        let name = |i: usize| base.with_extension(format!("{i:02}.jpg"));
+        if !name(COUNT - 1).exists() {
+            let secs = ff::info(&self.ffmpeg, path).ok_or("This file could not be read")?.seconds;
+            // A few at a time, so a game in the background does not notice.
+            for group in (0..COUNT).collect::<Vec<_>>().chunks(3) {
+                std::thread::scope(|sc| {
+                    for &i in group {
+                        let to = name(i);
+                        sc.spawn(move || ff::thumbnail(&self.ffmpeg, path, secs * (i as f64 + 0.5) / COUNT as f64, 160, &to));
+                    }
+                });
+            }
+        }
+        Ok((0..COUNT).map(name).filter(|p| p.exists()).collect())
+    }
+
+    /// Cut a file down to `parts`, as a new file or in place of the old one.
+    /// The old one then goes to the Recycle Bin.
+    pub fn edit(&self, root: &Path, path: &Path, parts: &[(f64, f64)], replace: bool, encoders: &[&str], stop: &AtomicBool, progress: &mut dyn FnMut(f32)) -> Result<PathBuf, String> {
+        owned(root, path)?;
+        let (dir, stem) = (path.parent().unwrap(), path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+        let new = free_path(dir, &format!("{} (edited)", stem.trim_end_matches(" (edited)")), "mp4");
+        let part = new.with_extension("part");
+        edit::cut(&self.ffmpeg, path, parts, encoders, &part, stop, progress)?;
+        let put = |to: &Path| std::fs::rename(&part, to).map_err(|e| format!("Could not name the file: {e}"));
+        if replace {
+            if let Err(e) = sys::recycle(&[path.to_path_buf()]) {
+                let _ = std::fs::remove_file(&part);
+                return Err(e);
+            }
+            put(path)?;
+            return Ok(path.to_path_buf());
+        }
+        put(&new)?;
+        self.remember(&new);
+        Ok(new)
     }
 
     pub fn remember(&self, path: &Path) {

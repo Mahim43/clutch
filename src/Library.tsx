@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { ago, bytes, call, clock, fileSrc, type Item } from "./api";
-import { VideoPlayer } from "./VideoPlayer";
 import { Button, Dialog, Icon, Select } from "./ui";
 
 export function Card({ item: i, open, picked, pick }: { item: Item; open: () => void; picked?: boolean; pick?: () => void }) {
@@ -26,7 +25,7 @@ export function Card({ item: i, open, picked, pick }: { item: Item; open: () => 
   );
 }
 
-export function Library({ items, open, fail, reload }: { items: Item[]; open: (i: Item) => void; fail: (e: unknown) => void; reload: () => void }) {
+export function Library({ items, open, fail, reload }: { items: Item[]; open: (i: Item, list: Item[]) => void; fail: (e: unknown) => void; reload: () => void }) {
   const [show, setShow] = useState("all"), [sort, setSort] = useState("new"), [q, setQ] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set()), [asking, setAsking] = useState(false);
   const list = useMemo(() => {
@@ -64,7 +63,7 @@ export function Library({ items, open, fail, reload }: { items: Item[]; open: (i
       {list.length ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
           {list.map((i) => (
-            <Card key={i.path} item={i} open={() => open(i)} picked={picked.has(i.path)}
+            <Card key={i.path} item={i} open={() => open(i, list)} picked={picked.has(i.path)}
               pick={() => setPicked((p) => { const n = new Set(p); n.has(i.path) ? n.delete(i.path) : n.add(i.path); return n; })} />
           ))}
         </div>
@@ -76,7 +75,7 @@ export function Library({ items, open, fail, reload }: { items: Item[]; open: (i
   );
 }
 
-function Delete({ items, close, done, fail }: { items: Item[]; close: () => void; done: () => void; fail: (e: unknown) => void }) {
+export function Delete({ items, close, done, fail }: { items: Item[]; close: () => void; done: () => void; fail: (e: unknown) => void }) {
   return (
     <Dialog title="Delete files" close={close}>
       <div className="w-96 p-6">
@@ -85,45 +84,6 @@ function Delete({ items, close, done, fail }: { items: Item[]; close: () => void
         <div className="mt-5 flex justify-end gap-2">
           <Button autoFocus onClick={close}>Keep</Button>
           <Button tone="rec" onClick={() => call("library_delete", { paths: items.map((i) => i.path) }).then(done, (e) => { close(); fail(e); })}>Delete</Button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
-export function Player({ item, close, fail, reload }: { item: Item; close: () => void; fail: (e: unknown) => void; reload: () => void }) {
-  const [name, setName] = useState<string | null>(null), [deleting, setDeleting] = useState(false), [broken, setBroken] = useState(false);
-  const rename = () => {
-    const n = name?.trim();
-    setName(null);
-    if (n && n !== item.name) call("library_rename", { path: item.path, name: n }).then(() => { close(); reload(); }, fail);
-  };
-  const ratio = item.meta?.width && item.meta.height ? item.meta.width / item.meta.height : 16 / 9;
-  if (deleting) return <Delete items={[item]} close={() => setDeleting(false)} done={() => { close(); reload(); }} fail={fail} />;
-  return (
-    <Dialog title={item.name} close={close}>
-      {/* As wide as the video can be while it still fits the window whole. */}
-      <div style={{ width: `max(620px, min(94vw, (100vh - 110px) * ${ratio}))` }}>
-        {broken ? (
-          <div className="grid aspect-video place-items-center bg-black p-8 text-center text-dim">
-            <div><p>This window cannot show the video. HEVC files need a Windows add-on here, but they play in VLC and most players.</p><Button className="mt-4" onClick={() => call("library_open", { path: item.path, reveal: false }).catch(fail)}>Open in default player</Button></div>
-          </div>
-        ) : (
-          <VideoPlayer src={fileSrc(item.path)} width={item.meta?.width} height={item.meta?.height} onError={() => setBroken(true)} />
-        )}
-        <div className="flex items-center gap-1 px-4 py-3">
-          <div className="min-w-0 flex-1 pr-3">
-            {name === null ? <div className="truncate font-medium">{item.name}</div> : (
-              <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename}
-                onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(null); } }} className="h-8 w-full rounded-md bg-raised px-2" />
-            )}
-            <div className="num text-[13px] text-dim">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>
-          </div>
-          <Button tone="ghost" aria-label={item.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={item.favorite} className={item.favorite ? "text-replay" : ""} onClick={() => call("library_favorite", { path: item.path, on: !item.favorite }).then(reload, fail)}><Icon name="star" fill={item.favorite} /></Button>
-          <Button tone="ghost" onClick={() => setName(item.name)}><Icon name="edit" /> Rename</Button>
-          <Button tone="ghost" onClick={() => call("library_open", { path: item.path, reveal: true }).catch(fail)}><Icon name="folder" /> Show in folder</Button>
-          <Button tone="ghost" onClick={() => setDeleting(true)}><Icon name="trash" /> Delete</Button>
-          <Button tone="ghost" aria-label="Close" onClick={close}><Icon name="close" /></Button>
         </div>
       </div>
     </Dialog>

@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  build: { target: "chrome120", rolldownOptions: { input: ["index.html", "toast.html"] } },
+  build: { target: "chrome120", rolldownOptions: { input: ["index.html", "toast.html", "overlay.html"] } },
 });
