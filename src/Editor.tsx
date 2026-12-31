@@ -15,7 +15,7 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
 }) {
   const video = useRef<HTMLVideoElement>(null), track = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null);
   const [length, setLength] = useState(0), [time, setTime] = useState(0), [playing, setPlaying] = useState(false);
-  const [parts, setParts] = useState<Part[]>([]), [picked, setPicked] = useState(0), [zoom, setZoom] = useState(1);
+  const [parts, setParts] = useState<Part[]>([]), [picked, setPicked] = useState(-1), [zoom, setZoom] = useState(1);
   const [past, setPast] = useState<Part[][]>([]), [future, setFuture] = useState<Part[][]>([]);
   const [strip, setStrip] = useState<string[]>([]), [pct, setPct] = useState<number | null>(null);
   const want = useRef(-1), live = useRef({ parts, playing }), alive = useRef(true);
@@ -50,8 +50,8 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
     seek(ends.reduce((x, y) => (Math.abs(y - time) < Math.abs(x - time) ? y : x)));
   };
   const commit = (next: Part[], before = parts) => { setPast((p) => [...p, before]); setFuture([]); show(next); };
-  const undo = () => { if (!past.length) return; setFuture([parts, ...future]); show(past[past.length - 1]); setPast(past.slice(0, -1)); setPicked(0); };
-  const redo = () => { if (!future.length) return; setPast([...past, parts]); show(future[0]); setFuture(future.slice(1)); setPicked(0); };
+  const undo = () => { if (!past.length) return; setFuture([parts, ...future]); show(past[past.length - 1]); setPast(past.slice(0, -1)); setPicked(-1); };
+  const redo = () => { if (!future.length) return; setPast([...past, parts]); show(future[0]); setFuture(future.slice(1)); setPicked(-1); };
   const under = parts.findIndex((p) => time > p.a + SHORTEST && time < p.b - SHORTEST);
   const split = () => {
     if (under < 0) return;
@@ -61,9 +61,8 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
   };
   const remove = () => {
     if (parts.length < 2 || !parts[picked]) return;
-    const next = parts.filter((_, i) => i !== picked);
-    commit(next);
-    setPicked(Math.min(picked, next.length - 1));
+    commit(parts.filter((_, i) => i !== picked));
+    setPicked(-1);
   };
   /** Along the finished clip, over the joins. */
   const step = (by: number) => {
@@ -163,6 +162,8 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
   };
   useEffect(() => { const f = (e: KeyboardEvent) => keys.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
 
+  // Everything on the strip is saved, so it all has the same colour. White is only what Delete takes out.
+  const marked = (i: number) => parts.length > 1 && i === picked;
   const pc = (t: number) => `${(t / span) * 100}%`;
   // Backgrounds rather than pictures, so there is nothing to drag or mark.
   const film = strip.map((p) => <div key={p} className="h-full flex-1 bg-cover bg-center" style={{ backgroundImage: `url("${fileSrc(p)}")` }} />);
@@ -179,7 +180,7 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
       <div className="flex items-center gap-1 px-3 pt-3">
         <Button aria-label={playing ? "Pause" : "Play"} className="w-8 !px-0" onClick={toggle}><Icon name={playing ? "pause" : "play"} fill /></Button>
         <Button title="Split at the playhead (S)" disabled={under < 0} onClick={split} className="ml-1"><Icon name="scissors" /> Split</Button>
-        <Button title="Delete the selected section (Delete)" disabled={parts.length < 2} onClick={remove}><Icon name="trash" /> Delete section</Button>
+        <Button title="Delete the selected section (Delete)" disabled={parts.length < 2 || !parts[picked]} onClick={remove}><Icon name="trash" /> Delete section</Button>
         <Button tone="ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length} onClick={undo} className="ml-1 !px-2"><Icon name="undo" /></Button>
         <Button tone="ghost" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length} onClick={redo} className="!px-2"><Icon name="redo" /></Button>
         <span className="num flex-1 text-center text-[13px] text-mute">{precise(shown)} / {precise(total)}</span>
@@ -195,10 +196,10 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
           {length > 0 && parts.map((p, i) => (
             <div key={i} data-testid="part" aria-label={`Section ${i + 1}, ${precise(p.a)} to ${precise(p.b)}`} className={`absolute inset-y-0 overflow-hidden rounded ${held?.i === i ? "z-1" : ""}`} style={{ left: pc(starts[i] - from), width: pc(p.b - p.a) }}>
               <div className="pointer-events-none absolute inset-y-0 flex" style={{ left: `${(-p.a / (p.b - p.a)) * 100}%`, width: `${(length / (p.b - p.a)) * 100}%` }}>{film}</div>
-              <div className={`pointer-events-none absolute inset-0 rounded border-y-2 ${i === picked ? "border-replay" : "border-[#8a8a90]"}`} />
+              <div className={`pointer-events-none absolute inset-0 rounded border-y-2 ${marked(i) ? "border-ink bg-white/15" : "border-replay"}`} />
               {(["a", "b"] as const).map((side) => (
                 <div key={side} data-side={side} data-part={i} title={side === "a" ? "Drag to trim the start" : "Drag to trim the end"}
-                  className={`absolute inset-y-0 grid w-3 cursor-ew-resize place-items-center ${side === "a" ? "left-0 rounded-l" : "right-0 rounded-r"} ${i === picked ? "bg-replay" : "bg-[#8a8a90]"}`}><span className="pointer-events-none h-4 w-0.5 bg-deep" /></div>
+                  className={`absolute inset-y-0 grid w-3 cursor-ew-resize place-items-center ${side === "a" ? "left-0 rounded-l" : "right-0 rounded-r"} ${marked(i) ? "bg-ink" : "bg-replay"}`}><span className="pointer-events-none h-4 w-0.5 bg-deep" /></div>
               ))}
             </div>
           ))}
@@ -216,7 +217,7 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
         ) : (
           <>
             <Button tone="ghost" onClick={() => back()}>Back</Button>
-            <span className="num min-w-0 flex-1 truncate text-[13px] text-mute">{changed ? `${parts.length > 1 ? `${parts.length} sections in one clip, ` : ""}${clock(total)}, about ${bytes((item.size * total) / (length || 1))}` : "Drag the ends to trim, or split and delete a part"}</span>
+            <span className="num min-w-0 flex-1 truncate text-[13px] text-mute">{changed ? `${parts.length > 1 ? `Saves ${parts.length === 2 ? "both" : `all ${parts.length}`} sections as one clip, ` : ""}${clock(total)}, about ${bytes((item.size * total) / (length || 1))}` : "Drag the ends to trim, or split and delete a part"}</span>
             <Button title="The original moves to the Recycle Bin" disabled={!changed} onClick={() => save(true)}>Replace original</Button>
             <Button tone="main" disabled={!changed} onClick={() => save(false)}>Save as new</Button>
           </>

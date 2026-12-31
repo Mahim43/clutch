@@ -1,12 +1,7 @@
-**New look**
-- Every window is redesigned: main page, library, settings, preview, editor, side menu, update window and the note in the corner.
-- The pages moved to the top, so there is more room for your clips. The newest one is shown large.
-- Replay, recording, PC sound and microphone sit side by side in one panel, with level meters that show when a sound gets too loud.
-- Settings are split into sections: Instant replay, Hotkeys, Video, Audio, Files and App.
-- Hotkeys are shown as keys, and clips are listed by game without the long date in the name.
-
-**Unchanged**
-- Your clips, settings and hotkeys stay as they are.
+**Changed**
+- Editor: everything on the timeline is now yellow, because all of it is saved as one clip. Only the section that "Delete section" would remove turns white.
+- Editor: the line next to the save buttons says that all sections are saved together.
+- Editor: after a delete nothing stays selected, so a second click cannot remove another part by accident.
 
 **Install**
 1. If you have 0.1.2 or newer, click "Update now" in the pop-up. Otherwise download the `-setup.exe` file below and open it.
