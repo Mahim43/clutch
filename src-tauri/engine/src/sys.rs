@@ -176,6 +176,68 @@ mod win {
         }
     }
 
+    /// A game has the whole screen for itself and leaves it as soon as another window
+    /// becomes active.
+    pub fn exclusive_game() -> bool {
+        use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+        unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+    }
+
+    /// Above every other window, without becoming active. Full screen games are
+    /// "always on top" too, and there the last one to ask for it wins.
+    pub fn raise(window: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _ = unsafe { SetWindowPos(HWND(window as _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER) };
+    }
+
+    /// Whether clicks leave the game in front.
+    pub fn passive(window: isize, on: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let w = HWND(window as _);
+        unsafe {
+            let s = GetWindowLongPtrW(w, GWL_EXSTYLE);
+            let bit = WS_EX_NOACTIVATE.0 as isize;
+            SetWindowLongPtrW(w, GWL_EXSTYLE, if on { s | bit } else { s & !bit });
+        }
+    }
+
+    /// Show a window over the game while the game stays the active one.
+    pub fn show_passive(window: isize, m: &Monitor) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        passive(window, true);
+        let _ = unsafe { SetWindowPos(HWND(window as _), Some(HWND_TOPMOST), m.x, m.y, m.width as i32, m.height as i32, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW) };
+    }
+
+    pub fn hide(window: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let _ = unsafe { ShowWindow(HWND(window as _), SW_HIDE) };
+    }
+
+    /// Let the mouse leave the area that a game holds it in, and say where it is.
+    pub fn free_mouse() -> (i32, i32) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let mut p = Default::default();
+        unsafe {
+            let _ = ClipCursor(None);
+            let _ = GetCursorPos(&mut p);
+        }
+        (p.x, p.y)
+    }
+
+    /// Some games minimize themselves when they are no longer active. Put the game
+    /// back behind the menu, so nobody ends up on the desktop.
+    pub fn restore_behind() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let w = HWND(BEHIND.load(Relaxed) as _);
+        unsafe {
+            let gone = !w.is_invalid() && IsIconic(w).as_bool() && owner(GetForegroundWindow()) == std::process::id();
+            if gone {
+                let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            }
+            gone
+        }
+    }
+
     /// Program name of the window in front, such as `VALORANT-Win64-Shipping`.
     pub fn foreground_app() -> Option<String> {
         unsafe {
@@ -490,6 +552,37 @@ mod win {
     }
 }
 
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use windows::{core::w, Win32::{Foundation::*, UI::WindowsAndMessaging::*}};
+
+    #[test]
+    fn the_menu_covers_a_game_without_taking_over() {
+        unsafe {
+            let make = |style, show| CreateWindowExW(style, w!("EDIT"), w!(""), WS_POPUP | show, 0, 0, 400, 300, None, None, None, None).unwrap();
+            let menu = make(WS_EX_TOPMOST, WINDOW_STYLE(0));
+            // Shown later and on top as well, like a full screen game.
+            let game = make(WS_EX_TOPMOST, WS_VISIBLE);
+            let _ = SetForegroundWindow(game);
+            let top = || WindowFromPoint(POINT { x: 50, y: 50 });
+            assert_eq!((GetForegroundWindow(), top()), (game, game));
+
+            let m = Monitor { width: 400, height: 300, ..Default::default() };
+            show_passive(menu.0 as isize, &m);
+            assert_eq!((GetForegroundWindow(), top()), (game, menu));
+
+            let _ = SetWindowPos(game, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            assert_eq!(top(), game);
+            raise(menu.0 as isize);
+            assert_eq!((GetForegroundWindow(), top()), (game, menu));
+
+            hide(menu.0 as isize);
+            assert_eq!((GetForegroundWindow(), top()), (game, game));
+        }
+    }
+}
+
 #[cfg(not(windows))]
 mod stub {
     use super::*;
@@ -518,6 +611,19 @@ mod stub {
     }
     pub fn remember_front() {}
     pub fn give_front_back() {}
+    pub fn exclusive_game() -> bool {
+        false
+    }
+    pub fn raise(_: isize) {}
+    pub fn passive(_: isize, _: bool) {}
+    pub fn show_passive(_: isize, _: &Monitor) {}
+    pub fn hide(_: isize) {}
+    pub fn free_mouse() -> (i32, i32) {
+        (0, 0)
+    }
+    pub fn restore_behind() -> bool {
+        false
+    }
     pub fn nudge(_: i32, _: i32) {}
     pub fn foreground_app() -> Option<String> {
         None

@@ -341,7 +341,14 @@ fn toast(h: &AppHandle, tone: &str, title: &str, detail: &str) {
     }
     let _ = w.show();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(3200));
+        // A full screen game also asks to be on top, so keep asking.
+        for _ in 0..16 {
+            if TURN.load(Relaxed) != turn {
+                return;
+            }
+            sys::raise(window(&w));
+            std::thread::sleep(Duration::from_millis(200));
+        }
         if TURN.load(Relaxed) == turn {
             let _ = w.hide();
         }
@@ -374,6 +381,15 @@ fn on_event(h: &AppHandle, ev: Event) {
     }
 }
 
+#[cfg(windows)]
+fn window(w: &tauri::WebviewWindow) -> isize {
+    w.hwnd().map_or(0, |h| h.0 as isize)
+}
+#[cfg(not(windows))]
+fn window(_: &tauri::WebviewWindow) -> isize {
+    0
+}
+
 /// The side menu over the game. It fills the captured screen, see-through, so a
 /// click next to the menu can close it. Screen sharing and screenshots show it:
 /// hiding a window from them turns the whole picture black on some PCs.
@@ -386,30 +402,102 @@ fn toggle_overlay(h: &AppHandle) {
     }
     let s = h.state::<App>().engine.settings();
     let mons = sys::monitors();
-    if let Some(m) = mons.iter().find(|m| m.id == s.monitor).or(mons.first()) {
-        let _ = w.set_position(PhysicalPosition::new(m.x, m.y));
-        let _ = w.set_size(PhysicalSize::new(m.width, m.height));
-    }
+    let mon = mons.iter().find(|m| m.id == s.monitor).or(mons.first());
     sys::remember_front();
+    // Becoming active would throw such a game back to the desktop. The menu then only
+    // lies on top, and the game keeps the keyboard.
+    let passive = sys::exclusive_game();
+    match mon {
+        Some(m) if passive => {
+            sys::show_passive(window(&w), m);
+            let h = h.clone();
+            let r = h.clone().global_shortcut().on_shortcut("Escape", move |_, _, ev| {
+                if ev.state == ShortcutState::Pressed {
+                    let _ = h.emit_to("overlay", "overlay-escape", ());
+                }
+            });
+            if let Err(e) = r {
+                eprintln!("escape: {e}");
+            }
+        }
+        m => {
+            if let Some(m) = m {
+                let _ = w.set_position(PhysicalPosition::new(m.x, m.y));
+                let _ = w.set_size(PhysicalSize::new(m.width, m.height));
+            }
+            activate_overlay(&w);
+        }
+    }
+    let _ = w.emit_to("overlay", "overlay", true);
+    std::thread::spawn(move || watch_overlay(&w, passive));
+}
+
+fn activate_overlay(w: &tauri::WebviewWindow) {
+    sys::passive(window(w), false);
     let _ = w.show();
     let _ = w.set_focus();
-    let _ = w.emit_to("overlay", "overlay", true);
+}
+
+/// Keeps the menu usable and on top for as long as it is open.
+fn watch_overlay(w: &tauri::WebviewWindow, mut passive: bool) {
+    static TURN: AtomicU32 = AtomicU32::new(0);
+    let turn = TURN.fetch_add(1, Relaxed) + 1;
+    let (mut last, mut home, mut pulls, mut restored) = ((0, 0), (0, 0), 0, 0);
+    for n in 0u32.. {
+        std::thread::sleep(Duration::from_millis(20));
+        if TURN.load(Relaxed) != turn || !w.is_visible().unwrap_or(false) {
+            return;
+        }
+        if passive {
+            let at = sys::free_mouse();
+            // A game that keeps pulling the mouse back to one spot leaves no way to
+            // click anything. Then the menu has to become the active window after all.
+            if at != last {
+                if at == home { pulls += 1 } else if last != home { (home, pulls) = (at, 0) }
+                last = at;
+            }
+            if pulls >= 8 {
+                passive = false;
+                activate_overlay(w);
+            }
+        }
+        if n % 10 == 0 {
+            // Give up on a game that insists on staying minimized.
+            if restored < 3 && sys::restore_behind() {
+                restored += 1;
+            }
+            sys::raise(window(w));
+        }
+    }
+}
+
+/// Typing needs the keyboard, so the menu becomes the active window.
+#[tauri::command(async)]
+fn overlay_focus(handle: AppHandle) {
+    if let Some(w) = handle.get_webview_window("overlay") {
+        activate_overlay(&w);
+    }
+}
+
+fn hide_overlay(h: &AppHandle) {
+    if let Some(w) = h.get_webview_window("overlay") {
+        let _ = h.global_shortcut().unregister("Escape");
+        let _ = w.hide();
+        // Tauri does not know about a window that was shown without it.
+        sys::hide(window(&w));
+    }
 }
 
 #[tauri::command(async)]
 fn overlay_hide(handle: AppHandle) {
-    if let Some(w) = handle.get_webview_window("overlay") {
-        sys::give_front_back();
-        let _ = w.hide();
-    }
+    sys::give_front_back();
+    hide_overlay(&handle);
 }
 
 /// From the overlay to a page of the main window.
 #[tauri::command(async)]
 fn open_main(handle: AppHandle, page: String) {
-    if let Some(w) = handle.get_webview_window("overlay") {
-        let _ = w.hide();
-    }
+    hide_overlay(&handle);
     let _ = handle.emit_to("main", "page", page);
     show_main(&handle);
 }
@@ -580,7 +668,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             status, settings, save_settings, monitors, mics, mic_test, pause_hotkeys, save_clip, toggle_recording, pick_folder,
             library_list, library_rename, library_delete, library_favorite, library_open, library_strip, library_edit, library_edit_stop, open_output,
-            overlay_hide, open_main,
+            overlay_hide, overlay_focus, open_main,
             version, report, update_found, update_check, update_install
         ])
         .run(tauri::generate_context!())

@@ -32,7 +32,14 @@ function Menu({ leaving, close }: { leaving: boolean; close: () => void }) {
     // Drop-downs, dialogs and full screen use Escape first.
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.fullscreenElement && !document.querySelector("dialog[open]")) back.current(); };
     window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
+    // Over a full screen game the keyboard stays with the game, and only Escape comes here.
+    const off = on("overlay-escape", () => {
+      const d = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].pop();
+      if (d) d.close();
+      else if (document.fullscreenElement) void document.exitFullscreen();
+      else (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    });
+    return () => { window.removeEventListener("keydown", esc); off(); };
   }, []);
   if (!s || !st) return null;
   const rec = st.recordingSince !== null;

@@ -101,6 +101,8 @@ struct State {
     /// Position in the plan list, and whether that plan has ever worked.
     plan: usize,
     proven: bool,
+    /// The last plan that worked with these settings.
+    good: Option<usize>,
     failures: u32,
     retry_at: Option<Instant>,
     problem: Option<String>,
@@ -201,7 +203,7 @@ impl Engine {
                 s.buffer_dir = st.settings.buffer_dir.clone();
             }
             if s.capture_differs(&st.settings) {
-                (st.plan, st.proven, st.failures, st.retry_at, st.problem) = (0, false, 0, None, None);
+                (st.plan, st.proven, st.good, st.failures, st.retry_at, st.problem) = (0, false, None, 0, None, None);
             }
             st.settings = s;
         }
@@ -307,12 +309,20 @@ impl Engine {
             self.stop_live(st);
         }
 
+        // New settings, or the monitor changed shape. Never while recording,
+        // since one recording should stay one file. This comes before everything
+        // else: what the old capture still delivers says nothing about the new one.
+        let stale = st.live.as_ref().is_some_and(|l| l.settings.capture_differs(&st.settings));
+        if stale && st.recording.is_none() {
+            self.stop_live(st);
+        }
+
         let mut ended = None;
         if let Some(l) = st.live.as_mut() {
             let gone = [&mut l.child, &mut l.sound].into_iter().find_map(|c| c.try_wait().ok().flatten());
             if let Some(code) = gone {
                 let log = l.log.lock().unwrap();
-                ended = Some(log.last().cloned().unwrap_or_else(|| format!("capture stopped ({code})")));
+                ended = Some(reason(&log).unwrap_or_else(|| format!("capture stopped ({code})")));
             } else {
                 let mut newest = l.last_seg;
                 while l.dir.join(format!("{:06}.ts", newest + 1)).exists() && segments::audio_path(&l.dir, newest + 1).exists() {
@@ -330,8 +340,8 @@ impl Engine {
             }
         }
         if let Some(l) = &st.live {
-            if l.last_seg > 0 && !st.proven {
-                st.proven = true;
+            if l.last_seg > 0 && !stale {
+                (st.proven, st.good) = (true, Some(st.plan));
             }
             if l.last_seg > 0 {
                 (st.failures, st.problem) = (0, None);
@@ -343,22 +353,13 @@ impl Engine {
             st.failures += 1;
             // A plan that has worked before gets retried: the usual cause is a
             // resolution switch or the secure desktop, which pass by themselves.
-            if !st.proven {
-                st.plan += 1;
-            }
+            let plans = ff::plans(&st.settings, &st.encoders, sys::is_win11()).len();
+            st.plan = next_plan(st.plan, st.good, st.failures, plans);
             let wait = if st.proven { 300 * st.failures.min(10) as u64 } else { 50 };
             st.retry_at = Some(Instant::now() + Duration::from_millis(wait));
             if st.failures > 5 {
                 st.problem = Some(format!("Screen capture is not working: {why}"));
             }
-        }
-
-        // New settings, or the monitor changed shape. Never while recording,
-        // since one recording should stay one file.
-        let stale = st.recording.is_none()
-            && st.live.as_ref().is_some_and(|l| l.settings.capture_differs(&st.settings));
-        if stale {
-            self.stop_live(st);
         }
 
         if st.live.is_none() && st.retry_at.is_none_or(|t| Instant::now() >= t) {
@@ -643,6 +644,27 @@ impl Engine {
     }
 }
 
+/// What to try after a failure. A plan that has worked gets ten more tries. If it
+/// stays broken, every second try goes to another one. GDI is left out then, because
+/// it would win by default and is slow.
+fn next_plan(plan: usize, good: Option<usize>, failures: u32, plans: usize) -> usize {
+    match good {
+        None => plan + 1,
+        Some(g) if failures <= 10 || failures % 2 == 0 => g,
+        Some(g) => (g + 1 + (failures as usize - 11) / 2) % (plans - 1).max(1),
+    }
+}
+
+/// The line of ffmpeg's log that says what went wrong. The last ones only say that
+/// nothing was written.
+fn reason(log: &[String]) -> Option<String> {
+    let vague = ["Nothing was written", "Conversion failed", "Error sending frames", "Task finished with", "Terminating thread", "Error while filtering"];
+    let l = log.iter().find(|l| !l.trim().is_empty() && !vague.iter().any(|v| l.contains(v))).or(log.last())?;
+    // Leave out ffmpeg's own names, such as [h264_nvenc @ 00000146c33b7440].
+    let l = if l.starts_with('[') { l.split_once("] ").map_or(l.as_str(), |x| x.1) } else { l };
+    Some(l.trim().to_string())
+}
+
 fn collect(from: impl Read + Send + 'static, log: Arc<Mutex<Vec<String>>>) {
     std::thread::spawn(move || {
         for line in BufReader::new(from).lines().map_while(Result::ok) {
@@ -770,6 +792,23 @@ mod tests {
         for n in 20..40 {
             assert_eq!(after(n, |i| (i / 7 * 420, i / 7 * 419)).slow(60, Cap::Wgc), None);
         }
+    }
+
+    #[test]
+    fn a_broken_plan_is_not_tried_forever() {
+        assert_eq!(next_plan(0, None, 1, 9), 1);
+        // A short interruption keeps what worked.
+        assert!((1..=10).all(|f| next_plan(3, Some(3), f, 9) == 3));
+        let tried: Vec<_> = (11..27).map(|f| next_plan(3, Some(3), f, 9)).collect();
+        assert!((0..8).all(|p| tried.contains(&p)) && !tried.contains(&8));
+        assert_eq!(tried.iter().filter(|p| **p == 3).count(), 9);
+    }
+
+    #[test]
+    fn says_what_went_wrong() {
+        let log = ["[h264_nvenc @ 0000014] No capable devices found", "[out#0/segment @ 0000014] Nothing was written into output file"].map(String::from);
+        assert_eq!(reason(&log).unwrap(), "No capable devices found");
+        assert_eq!(reason(&log[1..]).unwrap(), "Nothing was written into output file");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, bytes, call, clock, fileSrc, title, type Item } from "./api";
+import { ago, bytes, call, clock, fileSrc, here, title, type Item } from "./api";
 import { Editor } from "./Editor";
 import { Delete } from "./Library";
 import { type Open } from "./state";
@@ -59,7 +59,7 @@ export function Viewer({ open, setOpen, items, fail, reload, strip: withStrip, w
           <header className="flex h-14 items-center gap-3 pl-4 pr-3">
             <div className="min-w-0 flex-1">
               {name === null ? <div className="truncate font-medium" title={item.name}>{edit ? `Edit ${title(item.name)}` : title(item.name)}</div> : (
-                <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => e.target.select()}
+                <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => { e.target.select(); if (here === "overlay") void call("overlay_focus"); }}
                   onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(null); } }} className="h-8 w-full rounded-md bg-raised px-2" />
               )}
               {name === null && <div className="num truncate text-[13px] text-mute">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}

@@ -1,6 +1,6 @@
 //! End-to-end run of the engine. Flashes a window and plays a synthetic beep at
 //! the same wall-clock moments so the result can be checked for A/V sync.
-//! Usage: scenario <ffmpeg> <workdir> <steps>, steps like `w14,clip,rec,w5,kill,w6,stop,w3`
+//! Usage: scenario <ffmpeg> <workdir> <steps>, steps like `w14,clip,rec,w5,kill,w6,stop,w3`. `set` changes a video setting.
 use clutch_engine::{audio, config::Settings, engine::Engine};
 use std::{path::PathBuf, process::Command, sync::Arc, time::{Duration, Instant}};
 
@@ -56,6 +56,7 @@ fn main() {
             "rec" => println!("rec {:?}", e.start_recording()),
             "stop" => println!("stop {:?}", e.stop_recording()),
             "off" | "on" => { let mut s = e.settings(); s.replay_on = step == "on"; e.set_settings(s) }
+            "set" => { let mut s = e.settings(); s.bitrate_mbps += 1; e.set_settings(s) }
             "test" | "quiet" => e.set_mic_test(step == "test"),
             "kill" => { let _ = Command::new("taskkill").args(["/f", "/im", "ffmpeg.exe"]).status(); }
             "crash" => { println!("crash"); std::process::exit(9) }
