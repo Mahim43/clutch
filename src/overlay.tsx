@@ -1,7 +1,7 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, clock, fileSrc, keys, on, real, useMics, type Item } from "./api";
-import { Preview } from "./Preview";
+import { Viewer } from "./Preview";
 import { useClutch, type Open } from "./state";
 import { CloseButton, Icon, Select, Slider, Switch } from "./ui";
 import logo from "./logo.png";
@@ -25,10 +25,13 @@ function Menu({ leaving, close }: { leaving: boolean; close: () => void }) {
   const { s, st, items, note, fail, reload, update } = useClutch();
   const [shown, setShown] = useState<Open>(), [now, setNow] = useState(Date.now());
   const mics = useMics("Default microphone");
+  // Escape and a click beside the menu close the player first, then the menu.
+  const back = useRef(close);
+  back.current = shown ? () => setShown(undefined) : close;
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
   useEffect(() => {
-    // The preview and drop-downs use Escape first.
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) close(); };
+    // Drop-downs, dialogs and full screen use Escape first.
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.fullscreenElement && !document.querySelector("dialog[open]")) back.current(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
@@ -41,7 +44,7 @@ function Menu({ leaving, close }: { leaving: boolean; close: () => void }) {
 
   return (
     <div className="h-screen">
-      <div aria-hidden="true" onClick={close} className={`shade absolute inset-0 bg-black/45 ${leaving ? "opacity-0 transition-opacity duration-150" : ""}`} />
+      <div aria-hidden="true" onClick={() => back.current()} className={`shade absolute inset-0 bg-black/45 ${leaving ? "opacity-0 transition-opacity duration-150" : ""}`} />
       <aside aria-label="Clutch side menu" className={`slide absolute inset-y-0 left-0 flex w-[392px] flex-col bg-deep shadow-[8px_0_40px_rgb(0_0_0/0.5)] ${leaving ? "-translate-x-full transition-transform duration-150 ease-in" : ""}`}>
         <header className="flex items-center gap-2.5 px-5 pb-3 pt-5 text-lg font-bold">
           <img src={logo} alt="" className="h-7 w-7" /><span className="flex-1">Clutch</span>
@@ -87,9 +90,9 @@ function Menu({ leaving, close }: { leaving: boolean; close: () => void }) {
           <h2 className="mb-2 mt-5 font-semibold">Latest</h2>
           {items.length ? (
             <div className="grid grid-cols-2 gap-3">
-              {items.slice(0, 8).map((i) => (
-                <button key={i.path} type="button" title={i.name} aria-label={`Play ${i.name}`} onClick={() => show(i)} className="group relative aspect-video overflow-hidden rounded-lg bg-panel text-left">
-                  {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" />}
+              {items.slice(0, 40).map((i) => (
+                <button key={i.path} type="button" title={i.name} aria-label={`Play ${i.name}`} aria-current={shown?.path === i.path ? "true" : undefined} onClick={() => show(i)} className={`group relative aspect-video overflow-hidden rounded-lg bg-panel text-left ${shown?.path === i.path ? "outline-2 outline-offset-2 outline-replay" : ""}`}>
+                  {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" />}
                   <span className="absolute inset-x-0 bottom-0 flex items-end gap-2 bg-linear-to-t from-black/85 to-transparent px-2 pb-1.5 pt-6 text-[12px] text-white"><span className="min-w-0 flex-1 truncate">{i.name}</span>{i.meta && <span className="num">{clock(i.meta.secs)}</span>}</span>
                 </button>
               ))}
@@ -102,7 +105,14 @@ function Menu({ leaving, close }: { leaving: boolean; close: () => void }) {
         </footer>
         {note && <div key={note.id} role={note.bad ? "alert" : "status"} className={`rise absolute inset-x-5 bottom-20 z-10 rounded-xl px-4 py-3 text-[14px] shadow-xl ${note.bad ? "bg-rec text-[#2b0507]" : "bg-ink font-medium text-deep"}`}>{note.text}</div>}
       </aside>
-      {shown && <Preview open={shown} setOpen={setShown} items={items} fail={fail} reload={reload} />}
+      {shown && !leaving && (
+        // The player has the free side of the screen. The menu stays in use next to it.
+        <div className="pointer-events-none absolute inset-y-0 left-[392px] right-0 grid place-items-center">
+          <section aria-label="Player" className="rise pointer-events-auto overflow-hidden rounded-2xl bg-panel shadow-[0_16px_60px_rgb(0_0_0/0.6)]">
+            <Viewer open={shown} setOpen={setShown} items={items} fail={fail} reload={reload} width="calc(100vw - 392px - 64px)" least={560} other={210} />
+          </section>
+        </div>
+      )}
     </div>
   );
 }

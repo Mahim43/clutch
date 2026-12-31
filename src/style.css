@@ -17,6 +17,9 @@
 html { color-scheme: dark; }
 body { @apply bg-deep text-ink font-sans text-[14px] select-none overflow-hidden; }
 #root { height: 100vh; }
+/* Nothing but text fields can be marked, so nothing ever turns blue. */
+*:not(input) { user-select: none; -webkit-user-drag: none; }
+*:not(input)::selection { background: transparent; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--color-replay); outline-offset: 2px; }

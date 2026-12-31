@@ -141,13 +141,11 @@ export function Slider({ value, set, min, max, step = 1, label, show, mark, wide
   );
 }
 
-/** `ask` may hold back a close, to warn about unsaved work first. */
-export function Dialog({ title, close, locked, ask, children }: { title: string; close: () => void; locked?: boolean; ask?: (then: () => void) => void; children: ReactNode }) {
+export function Dialog({ title, close, locked, children }: { title: string; close: () => void; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); ref.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
   return (
-    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => { if (locked || document.fullscreenElement) e.preventDefault(); else if (ask) { e.preventDefault(); ask(close); } }}
-      onClick={(e) => e.target === ref.current && (ask ? ask(close) : close())} className="rise m-auto rounded-2xl outline-none max-h-none max-w-none overflow-hidden bg-panel p-0 text-ink backdrop:bg-black/65">
+    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => (locked || document.fullscreenElement) && e.preventDefault()} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl outline-none max-h-none max-w-none overflow-hidden bg-panel p-0 text-ink backdrop:bg-black/65">
       {children}
     </dialog>
   );

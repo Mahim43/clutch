@@ -375,7 +375,8 @@ fn on_event(h: &AppHandle, ev: Event) {
 }
 
 /// The side menu over the game. It fills the captured screen, see-through, so a
-/// click next to the menu can close it.
+/// click next to the menu can close it. Screen sharing and screenshots show it:
+/// hiding a window from them turns the whole picture black on some PCs.
 fn toggle_overlay(h: &AppHandle) {
     let Some(w) = h.get_webview_window("overlay") else { return };
     if w.is_visible().unwrap_or(false) {
@@ -518,7 +519,6 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .content_protected(true)
         .visible(false)
         .build()?;
     let h4 = h.clone();

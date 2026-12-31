@@ -7,15 +7,25 @@ import { Button, CloseButton, Dialog, Icon } from "./ui";
 import { VideoPlayer } from "./VideoPlayer";
 
 /** Watch, step through, manage and edit files without going back to the list. */
-export function Preview({ open, setOpen, items, fail, reload }: {
-  open: Open; setOpen: (o: Open | undefined) => void; items: Item[]; fail: (e: unknown) => void; reload: () => Promise<void>;
-}) {
+interface Props { open: Open; setOpen: (o: Open | undefined) => void; items: Item[]; fail: (e: unknown) => void; reload: () => Promise<void> }
+
+/** In the main window: over the page, small enough to keep the app in sight. */
+export const Preview = (p: Props) => {
+  const name = p.items.find((i) => i.path === p.open.path)?.name;
+  return name === undefined ? null : <Dialog title={name} close={() => p.setOpen(undefined)}><Viewer {...p} strip width="min(66vw, 1040px)" least={600} other={300} /></Dialog>;
+};
+
+/** `width` is the most it may take, `least` the fewest pixels, and `other` the
+ *  height that everything around the picture needs. */
+export function Viewer({ open, setOpen, items, fail, reload, strip: withStrip, width, least, other }: Props & { strip?: boolean; width: string; least: number; other: number }) {
   const [name, setName] = useState<string | null>(null), [mode, setMode] = useState<"" | "edit" | "delete">(""), [broken, setBroken] = useState(false);
-  const strip = useRef<HTMLDivElement>(null), leave = useRef<(then: () => void) => void>((f) => f());
+  const strip = useRef<HTMLDivElement>(null);
   const list = open.list.map((p) => items.find((i) => i.path === p)).filter((i) => !!i);
   const at = list.findIndex((i) => i.path === open.path), item = list[at];
   const close = () => setOpen(undefined);
-  const go = (path: string) => { if (path !== open.path) leave.current(() => { setMode(""); setBroken(false); setName(null); setOpen({ ...open, path }); }); };
+  const go = (path: string) => { if (path !== open.path) setOpen({ ...open, path }); };
+  // Also when a clip is picked in the side menu.
+  useEffect(() => { setMode(""); setBroken(false); setName(null); }, [open.path]);
   useEffect(() => { strip.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" }); }, [open.path, mode]);
   if (!item) return null;
 
@@ -44,9 +54,8 @@ export function Preview({ open, setOpen, items, fail, reload }: {
   const edit = mode === "edit";
   return (
     <>
-      <Dialog title={item.name} close={close} ask={(f) => leave.current(f)}>
         {/* As wide as the video can be while everything still fits the window. */}
-        <div style={{ width: `max(680px, min(94vw, (100vh - ${edit ? 330 : 256}px) * ${ratio}))` }}>
+        <div style={{ width: `max(${least}px, min(${width}, (100vh - ${other}px) * ${ratio}))` }}>
           <header className="flex h-14 items-center gap-3 pl-4 pr-2.5">
             <div className="min-w-0 flex-1">
               {name === null ? <div className="truncate font-medium">{edit ? `Edit: ${item.name}` : item.name}</div> : (
@@ -56,9 +65,9 @@ export function Preview({ open, setOpen, items, fail, reload }: {
               {name === null && <div className="num truncate text-[13px] text-dim">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}
             </div>
             <span className="num shrink-0 text-[13px] text-dim">{at + 1} of {list.length}</span>
-            <CloseButton onClick={() => leave.current(close)} />
+            <CloseButton onClick={() => close()} />
           </header>
-          {edit ? <Editor key={src} item={item} src={src} ratio={ratio} leave={leave} back={() => setMode("")} saved={saved} fail={fail} /> : (
+          {edit ? <Editor key={src} item={item} src={src} ratio={ratio} other={other} back={() => setMode("")} saved={saved} fail={fail} /> : (
             <>
               {broken ? (
                 <div className="grid place-items-center bg-black p-8 text-center text-dim" style={{ aspectRatio: ratio }}>
@@ -76,19 +85,18 @@ export function Preview({ open, setOpen, items, fail, reload }: {
                 <Button tone="ghost" onClick={() => call("library_open", { path: item.path, reveal: true }).catch(fail)}><Icon name="folder" /> Show in folder</Button>
                 <Button tone="ghost" onClick={() => setMode("delete")}><Icon name="trash" /> Delete</Button>
               </div>
-              <div ref={strip} role="group" aria-label="More files" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }} className="film flex gap-2 overflow-x-auto px-3 pb-3 pt-2.5">
+              {withStrip ? <div ref={strip} role="group" aria-label="More files" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }} className="film flex gap-2 overflow-x-auto px-3 pb-3 pt-2.5">
                 {list.map((i) => (
                   <button key={i.path} type="button" title={i.name} aria-label={`Show ${i.name}`} aria-current={i === item ? "true" : undefined} onClick={() => go(i.path)}
-                    className={`relative h-[72px] w-32 shrink-0 overflow-hidden rounded-lg bg-deep outline-offset-0 transition ${i === item ? "ring-2 ring-inset ring-replay" : "opacity-60 hover:opacity-100"}`}>
+                    className={`relative h-14 w-[100px] shrink-0 overflow-hidden rounded-lg bg-deep outline-offset-0 transition ${i === item ? "ring-2 ring-inset ring-replay" : "opacity-60 hover:opacity-100"}`}>
                     {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" loading="lazy" className={`h-full w-full object-cover ${i === item ? "rounded-lg border-2 border-replay" : ""}`} />}
                     {i.meta && <span className="num absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[11px] text-white">{clock(i.meta.secs)}</span>}
                   </button>
                 ))}
-              </div>
+              </div> : <div className="h-3" />}
             </>
           )}
         </div>
-      </Dialog>
       {mode === "delete" && <Delete items={[item]} close={() => setMode("")} done={deleted} fail={fail} />}
     </>
   );
