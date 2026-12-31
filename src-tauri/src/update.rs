@@ -1,12 +1,15 @@
 //! Updates come from the GitHub releases of this project. The installer is
-//! checked against the checksum GitHub publishes before it is started.
+//! checked against the checksum published with the release before it is started.
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const LATEST: &str = "https://api.github.com/repos/Mahim43/clutch/releases/latest";
+/// A small file on the newest release, in the same form as GitHub's own answer.
+const LATEST: &str = "https://github.com/Mahim43/clutch/releases/latest/download/latest.json";
+/// Only a fallback: it allows 60 questions an hour for everyone behind one address.
+const API: &str = "https://api.github.com/repos/Mahim43/clutch/releases/latest";
 const FILES: &str = "https://github.com/Mahim43/clutch/releases/download/";
 const MAX_SIZE: u64 = 500 << 20;
 
@@ -35,23 +38,28 @@ fn agent() -> ureq::Agent {
 pub fn check(current: &str) -> Result<Option<Update>, String> {
     // Only test builds can be pointed somewhere else.
     #[cfg(debug_assertions)]
-    let (latest, files) = match std::env::var("CLUTCH_UPDATE_BASE") {
-        Ok(b) => (format!("{b}/latest"), format!("{b}/")),
-        Err(_) => (LATEST.to_string(), FILES.to_string()),
+    let (sources, files) = match std::env::var("CLUTCH_UPDATE_BASE") {
+        Ok(b) => ([format!("{b}/latest.json"), format!("{b}/api")], format!("{b}/")),
+        Err(_) => ([LATEST.to_string(), API.to_string()], FILES.to_string()),
     };
     #[cfg(not(debug_assertions))]
-    let (latest, files) = (LATEST, FILES);
-    let text = agent()
-        .get(&*latest)
+    let (sources, files) = ([LATEST, API], FILES);
+    let read = |url: &str| parse(&fetch(url)?, current, &files);
+    read(&sources[0]).or_else(|_| read(&sources[1]))
+}
+
+fn fetch(url: &str) -> Result<String, String> {
+    agent()
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
         .map_err(|e| match e {
             ureq::Error::StatusCode(404) => "No public release was found on GitHub".to_string(),
+            ureq::Error::StatusCode(403 | 429) => "GitHub is not answering right now. Try again in an hour".to_string(),
             ureq::Error::StatusCode(c) => format!("GitHub answered with error {c}"),
             _ => "GitHub could not be reached".to_string(),
-        })?;
-    parse(&text, current, &files)
+        })
 }
 
 fn numbers(v: &str) -> Option<[u32; 3]> {

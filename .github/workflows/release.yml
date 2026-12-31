@@ -50,4 +50,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
-        run: gh release create "$TAG" src-tauri/target/release/bundle/nsis/*-setup.exe --target "$GITHUB_SHA" --latest --title "Clutch ${TAG#v}" --notes-file RELEASE_NOTES.md
+        # latest.json is what the app reads to find updates.
+        run: |
+          setup=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)
+          name=$(basename "$setup")
+          jq -n --arg tag "$TAG" --arg name "$name" --rawfile body RELEASE_NOTES.md \
+            --argjson size "$(stat -c %s "$setup")" --arg digest "sha256:$(sha256sum "$setup" | cut -d' ' -f1)" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" \
+            '{tag_name: $tag, body: $body, assets: [{name: $name, size: $size, digest: $digest, browser_download_url: $url}]}' > latest.json
+          jq -e '.assets[0] | .size > 1000000 and (.digest | length == 71)' latest.json
+          gh release create "$TAG" "$setup" latest.json --target "$GITHUB_SHA" --latest --title "Clutch ${TAG#v}" --notes-file RELEASE_NOTES.md

@@ -18,8 +18,8 @@ Made by Mahim.
 - Audio comes from WASAPI and is placed on a wall-clock timeline (`engine/src/audio.rs`).
 - Picture and sound are written by two separate ffmpeg processes. In one process, ffmpeg pauses the
   screen capture whenever the sound is over 100 ms behind, which loses frames. They are joined on export.
-- Updates come from the latest GitHub release (`src/update.rs`). The installer must match the SHA-256
-  checksum that GitHub lists. This only works while the releases are public.
+- Updates come from `latest.json` on the newest GitHub release (`src/update.rs`), with the GitHub API as fallback. The installer must match the SHA-256
+  checksum in it. This only works while the releases are public.
 - If capture fails, look at `last-capture.log` in the buffer folder.
 
 ## Build

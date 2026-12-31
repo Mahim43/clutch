@@ -1,9 +1,5 @@
 **Fixed**
-- Clips come out at exactly the length you set. A 30 second clip is 30 seconds, not 31.
-- Clips no longer overlap. Each one starts where the last one ended, so clipping again 15 seconds later saves only those 15 seconds. Pressing the key again right away no longer saves the same moment twice.
-
-**New**
-- The setup wizard shows the license (MIT).
+- "GitHub answered with error 403" when looking for updates. Clutch now reads a small file on the release page, which has no hourly limit.
 
 **Install**
 1. If you have 0.1.2 or newer, click "Update now" in the pop-up. Otherwise download the `-setup.exe` file below and open it.
