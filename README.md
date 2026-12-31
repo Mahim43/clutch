@@ -25,3 +25,8 @@ Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind
     cargo test -p clutch-engine          # in src-tauri
     npm run dev                          # the window with made-up data at localhost:1420
     engine/examples/scenario.rs          # end-to-end run, works under Wine
+
+## Release
+Set the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, rewrite
+`RELEASE_NOTES.md`, then push a matching tag such as `v0.1.2`. `.github/workflows/release.yml` builds the
+installer and publishes the release.

@@ -1,0 +1,31 @@
+# Builds the installer and publishes a release when a version tag such as v0.1.2 is pushed.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: The tag must match the app's version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - name: Fetch FFmpeg
+        run: |
+          curl -fsSLo ffmpeg.whl https://files.pythonhosted.org/packages/d9/07/73b19acba7237928a8199c5526d9370b842bf51db457c4cbe835d7d2b9cd/imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl
+          echo "c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7  ffmpeg.whl" | sha256sum -c
+          mkdir -p src-tauri/bin && unzip -p ffmpeg.whl 'imageio_ffmpeg/binaries/ffmpeg-win*.exe' > src-tauri/bin/ffmpeg.exe
+      - run: npm ci
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test --release -p clutch-engine --lib
+      - run: npm run tauri build
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe --verify-tag --latest --title "Clutch ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
