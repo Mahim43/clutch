@@ -2,7 +2,7 @@
 //! into files.
 use crate::audio::{self, Mixer};
 use crate::config::{write_atomic, Settings};
-use crate::ff::{self, Plan};
+use crate::ff::{self, Cap, Plan};
 use crate::segments::{self, Format, Gen, SEG_MS};
 use crate::sys::{self, AudioControl, Monitor};
 use crate::export;
@@ -46,8 +46,9 @@ pub struct Status {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// Frames per second that really arrive, once known.
-    pub real_fps: Option<f32>,
+    /// Frames per second reaching the file, set only while the PC falls behind.
+    pub slow_fps: Option<f32>,
+    pub mic_test: bool,
     pub saving: u32,
     pub save_progress: f32,
     pub system_level: f32,
@@ -78,7 +79,8 @@ struct Live {
     settings: Settings,
     stop_audio: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<String>>>,
-    real_fps: Arc<Mutex<Option<f32>>>,
+    rate: Arc<Mutex<Rate>>,
+    nudged: Instant,
     /// Newest second that has both picture and sound. Those before it are complete.
     last_seg: u32,
     last_new: Instant,
@@ -170,8 +172,16 @@ impl Engine {
         self.ctl.system.store(s.system_on, Relaxed);
         self.ctl.mic.store(s.mic_on, Relaxed);
         *self.ctl.mic_device.lock().unwrap() = s.mic_device.clone();
+        *self.ctl.system_device.lock().unwrap() = s.system_device.clone();
+        self.mixer.test_gain.store(s.mic_volume, Relaxed);
         self.mixer.system_gain.store(if s.system_on { s.system_volume } else { 0 }, Relaxed);
         self.mixer.mic_gain.store(if s.mic_on { s.mic_volume } else { 0 }, Relaxed);
+    }
+
+    /// Let the user hear their microphone.
+    pub fn set_mic_test(&self, on: bool) {
+        *self.ctl.test_error.lock().unwrap() = None;
+        self.ctl.test.store(on, Relaxed);
     }
 
     pub fn settings(&self) -> Settings {
@@ -218,14 +228,15 @@ impl Engine {
             width: l.map_or(0, |l| l.format.width),
             height: l.map_or(0, |l| l.format.height),
             fps: l.map_or(0, |l| l.format.fps),
-            real_fps: l.and_then(|l| *l.real_fps.lock().unwrap()),
+            slow_fps: l.and_then(|l| l.rate.lock().unwrap().slow(l.format.fps, l.plan.cap)),
+            mic_test: self.ctl.test.load(Relaxed),
             saving: st.holds.len() as u32,
             save_progress: st.save_progress,
-            system_level: self.mixer.system.take_peak(),
-            mic_level: self.mixer.mic.take_peak(),
+            system_level: self.mixer.system.take_peak() * st.settings.system_volume as f32 / 100.0,
+            mic_level: self.mixer.mic.take_peak() * st.settings.mic_volume as f32 / 100.0,
             audio_problem: match (err(&self.ctl.system_error, "PC sound"), err(&self.ctl.mic_error, "Microphone")) {
                 (Some(a), Some(b)) => Some(format!("{a}. {b}")),
-                (a, b) => a.or(b),
+                (a, b) => a.or(b).or(err(&self.ctl.test_error, "Microphone test")),
             },
             problem: st.problem.clone(),
             pending_settings: st.recording.is_some() && l.is_some_and(|l| l.settings.capture_differs(&st.settings)),
@@ -238,13 +249,14 @@ impl Engine {
     pub fn report(&self) -> String {
         let s = self.status();
         let st = self.st.lock().unwrap();
+        let r = st.live.as_ref().map(|l| l.rate.lock().unwrap().clone()).unwrap_or_default();
         let c = &st.settings;
         let mons: Vec<String> = sys::monitors().iter().map(|m| format!("{}x{}@{} adapter {} output {}", m.width, m.height, m.hz, m.adapter, m.output)).collect();
         let hide = c.buffer_dir.to_string_lossy().into_owned();
         format!(
-            "windows 11: {}\nscreens: {}\nencoders: {:?}\nset: {} {}p {} fps {} Mbps, encoder {}\nnow: capturing {} with {}/{} at {}x{}, real fps {:?}\nmicrophone: {}\nproblem: {:?} / {:?}\n\n{}",
+            "windows 11: {}\nscreens: {}\nencoders: {:?}\nset: {} {}p {} fps {} Mbps, encoder {}\nnow: capturing {} with {}/{} at {}x{}, new pictures per second {:.1}, written {:.1}, behind {:.1} s, dropped {}\nmicrophone: {}\nproblem: {:?} / {:?}\n\n{}",
             sys::is_win11(), mons.join("; "), s.encoders, c.codec, c.height, c.fps, c.bitrate_mbps, c.encoder,
-            s.capturing, s.encoder, s.method, s.width, s.height, s.real_fps, self.ctl.mic_format.lock().unwrap(), s.problem, s.audio_problem,
+            s.capturing, s.encoder, s.method, s.width, s.height, r.fresh, r.total, r.behind, r.dropped, self.ctl.mic_format.lock().unwrap(), s.problem, s.audio_problem,
             st.ends.join("\n\n").replace(&hide, "<buffer>").replace(&hide.replace('\\', "/"), "<buffer>"),
         )
     }
@@ -305,6 +317,9 @@ impl Engine {
                 if newest > l.last_seg {
                     l.last_seg = newest;
                     l.last_new = Instant::now();
+                } else if l.plan.cap == Cap::Wgc && l.last_seg > 0 && l.last_new.elapsed().min(l.nudged.elapsed()) > Duration::from_millis(1500) {
+                    l.nudged = Instant::now();
+                    sys::nudge(l.monitor.x, l.monitor.y);
                 } else if l.last_new.elapsed() > Duration::from_secs(12) {
                     ended = Some("capture stopped delivering frames".into());
                 }
@@ -415,14 +430,14 @@ impl Engine {
         let log = Arc::new(Mutex::new(vec![]));
         collect(child.stderr.take().unwrap(), log.clone());
         collect(sound.stderr.take().unwrap(), log.clone());
-        let real_fps = Arc::new(Mutex::new(None));
-        measure(child.stdout.take().unwrap(), real_fps.clone());
+        let rate = Arc::new(Mutex::new(Rate::default()));
+        measure(child.stdout.take().unwrap(), format.fps, rate.clone());
         let stop_audio = Arc::new(AtomicBool::new(false));
         let (m, stdin, stop, split) = (self.mixer.clone(), sound.stdin.take().unwrap(), stop_audio.clone(), s.separate_tracks);
         std::thread::spawn(move || audio::pump(m, start, split, stdin, stop));
         st.retry_at = None;
         st.live = Some(Live {
-            child, sound, real_fps, epoch_ms, dir, plan, format, stop_audio, log,
+            child, sound, rate, nudged: start, epoch_ms, dir, plan, format, stop_audio, log,
             monitor: mon,
             settings: st.settings.clone(),
             last_seg: 0,
@@ -440,8 +455,8 @@ impl Engine {
             let _ = l.sound.kill();
             let _ = l.sound.wait();
             let log = l.log.lock().unwrap();
-            let fps = l.real_fps.lock().unwrap().map_or("unknown".into(), |f| format!("{f:.1}"));
-            st.ends.push(format!("{:?} on {}, {} s, real fps {fps}\n{}", l.plan, l.monitor.id, l.last_seg, log.join("\n")));
+            let r = l.rate.lock().unwrap();
+            st.ends.push(format!("{:?} on {}, {} s, new pictures per second {:.1}, written {:.1}, behind {:.1} s, dropped {}\n{}", l.plan, l.monitor.id, l.last_seg, r.fresh, r.total, r.behind, r.dropped, log.join("\n")));
             if st.ends.len() > 12 {
                 st.ends.remove(0);
             }
@@ -617,25 +632,67 @@ fn collect(from: impl Read + Send + 'static, log: Arc<Mutex<Vec<String>>>) {
     });
 }
 
-/// Work out the real frame rate from ffmpeg's progress report: frames written
-/// minus the copies it made to fill gaps, over the last five seconds.
-fn measure(from: impl Read + Send + 'static, out: Arc<Mutex<Option<f32>>>) {
+/// Frame counts from ffmpeg's progress report, once a second.
+#[derive(Clone, Default)]
+struct Rate {
+    start: Option<(Instant, i64)>,
+    /// Time, frames written, copies among them.
+    past: Vec<(f32, i64, i64)>,
+    lags: Vec<f32>,
+    /// Per second, over the last five.
+    fresh: f32,
+    total: f32,
+    /// Smallest delay of the last ten seconds.
+    behind: f32,
+    dropped: i64,
+}
+
+impl Rate {
+    fn add(&mut self, now: Instant, fps: u32, frame: i64, dup: i64, dropped: i64) {
+        let (t0, f0) = *self.start.get_or_insert((now, frame));
+        let t = (now - t0).as_secs_f32();
+        self.dropped = dropped;
+        self.past.push((t, frame, dup));
+        self.lags.push(t - (frame - f0) as f32 / fps.max(1) as f32);
+        if self.past.len() > 6 {
+            self.past.remove(0);
+        }
+        if self.lags.len() > 10 {
+            self.lags.remove(0);
+        }
+        let (a, b) = (self.past[0], *self.past.last().unwrap());
+        let secs = (b.0 - a.0).max(0.1);
+        self.total = (b.1 - a.1) as f32 / secs;
+        self.fresh = ((b.1 - b.2) - (a.1 - a.2)) as f32 / secs;
+        self.behind = self.lags.iter().copied().fold(f32::MAX, f32::min);
+    }
+
+    /// The frame rate to warn about. Copied frames alone are no reason: Windows Graphics
+    /// Capture hands out a picture only when the screen changes, so a still desktop is
+    /// mostly copies. The other methods deliver at full speed, so there copies are losses.
+    fn slow(&self, fps: u32, cap: Cap) -> Option<f32> {
+        if self.lags.len() < 10 {
+            return None;
+        }
+        let low = |x: f32| x < fps as f32 * 0.85;
+        if self.behind > 3.0 && low(self.total) && self.total > 0.0 {
+            return Some(self.total);
+        }
+        (cap != Cap::Wgc && low(self.fresh)).then_some(self.fresh)
+    }
+}
+
+fn measure(from: impl Read + Send + 'static, fps: u32, out: Arc<Mutex<Rate>>) {
     std::thread::spawn(move || {
-        let (mut frame, mut dup) = (0i64, 0i64);
-        let mut past: Vec<(Instant, i64)> = vec![];
+        let (mut frame, mut dup, mut dropped) = (0i64, 0i64, 0i64);
         for line in BufReader::new(from).lines().map_while(Result::ok) {
             let Some((k, v)) = line.split_once('=') else { continue };
+            let n = v.trim().parse();
             match k {
-                "frame" => frame = v.trim().parse().unwrap_or(frame),
-                "dup_frames" => dup = v.trim().parse().unwrap_or(dup),
-                "progress" => {
-                    past.push((Instant::now(), frame - dup));
-                    if past.len() > 6 {
-                        past.remove(0);
-                        let (a, b) = (past[0], past[5]);
-                        *out.lock().unwrap() = Some((b.1 - a.1) as f32 / (b.0 - a.0).as_secs_f32().max(0.1));
-                    }
-                }
+                "frame" => frame = n.unwrap_or(frame),
+                "dup_frames" => dup = n.unwrap_or(dup),
+                "drop_frames" => dropped = n.unwrap_or(dropped),
+                "progress" => out.lock().unwrap().add(Instant::now(), fps, frame, dup, dropped),
                 _ => {}
             }
         }
@@ -664,4 +721,41 @@ fn file_name(ms: u64) -> String {
     let app = app.trim_end_matches("-Win64-Shipping").trim_end_matches("-WinGDK-Shipping");
     let app = if app.is_empty() || app.eq_ignore_ascii_case("explorer") { "Desktop" } else { app };
     format!("{app} {}", sys::local_stamp(ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `f` gives the frames written and copied after each second.
+    fn after(secs: u64, f: impl Fn(i64) -> (i64, i64)) -> Rate {
+        let (mut r, t) = (Rate::default(), Instant::now());
+        for i in 0..secs {
+            let (frame, dup) = f(i as i64);
+            r.add(t + Duration::from_secs(i), 60, frame, dup, 0);
+        }
+        r
+    }
+
+    #[test]
+    fn a_still_screen_is_no_reason_to_warn() {
+        // 13 new pictures a second, the rest copies, as in the report from 0.1.4.
+        let r = after(30, |i| (i * 60, i * 47));
+        assert!((r.fresh - 13.0).abs() < 0.1);
+        assert_eq!(r.slow(60, Cap::Wgc), None);
+        // Nothing at all for 7 seconds, then all of it at once.
+        for n in 20..40 {
+            assert_eq!(after(n, |i| (i / 7 * 420, i / 7 * 419)).slow(60, Cap::Wgc), None);
+        }
+    }
+
+    #[test]
+    fn real_trouble_still_warns() {
+        // The encoder manages only 40 frames a second.
+        let r = after(30, |i| (i * 40, 0));
+        assert!((r.slow(60, Cap::Wgc).unwrap() - 40.0).abs() < 0.1);
+        // GDI delivers 13 real pictures a second.
+        assert!(after(30, |i| (i * 60, i * 47)).slow(60, Cap::Gdi).is_some());
+        assert_eq!(after(30, |i| (i * 60, 0)).slow(60, Cap::Dda), None);
+    }
 }

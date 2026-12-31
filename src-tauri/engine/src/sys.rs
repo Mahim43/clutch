@@ -35,6 +35,10 @@ pub struct AudioControl {
     pub system: AtomicBool,
     pub mic: AtomicBool,
     pub mic_device: Mutex<String>,
+    pub system_device: Mutex<String>,
+    /// Play the microphone back so its owner can hear it.
+    pub test: AtomicBool,
+    pub test_error: Mutex<Option<String>>,
     pub system_error: Mutex<Option<String>>,
     pub mic_error: Mutex<Option<String>>,
     /// For the report.
@@ -238,11 +242,18 @@ mod win {
     }
 
     pub fn mics() -> Vec<Device> {
-        std::thread::spawn(|| unsafe {
+        devices(eCapture)
+    }
+    pub fn speakers() -> Vec<Device> {
+        devices(eRender)
+    }
+
+    fn devices(flow: EDataFlow) -> Vec<Device> {
+        std::thread::spawn(move || unsafe {
             com();
             let list = || -> windows::core::Result<Vec<Device>> {
                 let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                let c = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+                let c = e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
                 let mut out = vec![];
                 for i in 0..c.GetCount()? {
                     let d = c.Item(i)?;
@@ -251,7 +262,7 @@ mod win {
                     let name = if v.vt.0 == 31 && !v.Anonymous.pwszVal.is_null() {
                         v.Anonymous.pwszVal.to_string().unwrap_or_default()
                     } else {
-                        "Microphone".into()
+                        "Unnamed device".into()
                     };
                     out.push(Device { id: device_id(&d)?, name });
                 }
@@ -272,6 +283,19 @@ mod win {
 
     pub fn start_audio(mixer: Arc<Mixer>, ctl: Arc<AudioControl>) {
         audio::base();
+        {
+            let (mixer, ctl) = (mixer.clone(), ctl.clone());
+            std::thread::spawn(move || {
+                com();
+                loop {
+                    if ctl.test.load(Relaxed) {
+                        let r = unsafe { play_back(&mixer, &ctl) };
+                        *ctl.test_error.lock().unwrap() = r.err().map(|e| format!("{} (0x{:08X})", e.message(), e.code().0).trim().to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
         for mic in [false, true] {
             let (mixer, ctl) = (mixer.clone(), ctl.clone());
             std::thread::spawn(move || {
@@ -289,26 +313,23 @@ mod win {
     }
 
     fn wanted(c: &AudioControl, mic: bool) -> bool {
-        c.active.load(Relaxed) && if mic { &c.mic } else { &c.system }.load(Relaxed)
+        c.active.load(Relaxed) && if mic { &c.mic } else { &c.system }.load(Relaxed) || mic && c.test.load(Relaxed)
     }
 
-    /// Capture until the source is switched off or the default device changes.
-    unsafe fn capture(mixer: &Mixer, ctl: &AudioControl, mic: bool) -> windows::core::Result<()> {
-        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let wish = if mic { ctl.mic_device.lock().unwrap().clone() } else { String::new() };
-        let default = || en.GetDefaultAudioEndpoint(if mic { eCapture } else { eRender }, if mic { eCommunications } else { eConsole });
-        let dev = if wish.is_empty() {
-            default()?
-        } else {
+    fn device(en: &IMMDeviceEnumerator, wish: &str, mic: bool) -> windows::core::Result<IMMDevice> {
+        unsafe {
             // Unplugged? Use the default until it is back.
-            match en.GetDevice(&HSTRING::from(&wish)) {
-                Ok(d) if d.GetState()? == DEVICE_STATE_ACTIVE => d,
-                _ => default()?,
+            if let Some(d) = (!wish.is_empty()).then(|| en.GetDevice(&HSTRING::from(wish)).ok()).flatten() {
+                if d.GetState()? == DEVICE_STATE_ACTIVE {
+                    return Ok(d);
+                }
             }
-        };
-        let id = device_id(&dev)?;
-        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
-        let fmt = WAVEFORMATEX {
+            en.GetDefaultAudioEndpoint(if mic { eCapture } else { eRender }, if mic { eCommunications } else { eConsole })
+        }
+    }
+
+    fn stereo() -> WAVEFORMATEX {
+        WAVEFORMATEX {
             wFormatTag: 3, // IEEE float
             nChannels: 2,
             nSamplesPerSec: audio::RATE as u32,
@@ -316,7 +337,67 @@ mod win {
             nBlockAlign: 8,
             wBitsPerSample: 32,
             cbSize: 0,
-        };
+        }
+    }
+
+    /// The microphone test: what the recording would get, a tenth of a second later.
+    unsafe fn play_back(mixer: &Mixer, ctl: &AudioControl) -> windows::core::Result<()> {
+        const DELAY: u64 = audio::RATE / 10;
+        const QUEUE: u32 = audio::RATE as u32 / 25;
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let wish = ctl.system_device.lock().unwrap().clone();
+        let client: IAudioClient = device(&en, &wish, false)?.Activate(CLSCTX_ALL, None)?;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1_000_000, 0, &stereo(), None)?;
+        let out: IAudioRenderClient = client.GetService()?;
+        client.Start()?;
+        *ctl.test_error.lock().unwrap() = None;
+        let mut at = 0u64;
+        let mut frames = vec![];
+        while ctl.test.load(Relaxed) && *ctl.system_device.lock().unwrap() == wish {
+            let n = QUEUE.saturating_sub(client.GetCurrentPadding()?);
+            if n > 0 {
+                let due = audio::frame_at(Instant::now()).saturating_sub(DELAY);
+                if at.abs_diff(due) > audio::RATE / 20 {
+                    at = due;
+                }
+                frames.resize(n as usize, [0f32; 2]);
+                mixer.mic.read(at, &mut frames);
+                at += n as u64;
+                let gain = mixer.test_gain.load(Relaxed) as f32 / 100.0;
+                let to = std::slice::from_raw_parts_mut(out.GetBuffer(n)? as *mut [f32; 2], n as usize);
+                to.iter_mut().zip(&frames).for_each(|(o, f)| *o = f.map(|x| audio::soften(x * gain)));
+                out.ReleaseBuffer(n, 0)?;
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let _ = client.Stop();
+        Ok(())
+    }
+
+    /// Windows hands out a new picture only when something on the screen changes.
+    /// On a still screen, a nearly invisible dot for one moment makes it do so.
+    pub fn nudge(x: i32, y: i32) {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        std::thread::spawn(move || unsafe {
+            let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            if let Ok(w) = CreateWindowExW(style, windows::core::w!("STATIC"), None, WS_POPUP, x, y, 1, 1, None, None, None, None) {
+                let _ = SetLayeredWindowAttributes(w, Default::default(), 1, LWA_ALPHA);
+                let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+                std::thread::sleep(Duration::from_millis(40));
+                let _ = DestroyWindow(w);
+            }
+        });
+    }
+
+    /// Capture until the source is switched off or the default device changes.
+    unsafe fn capture(mixer: &Mixer, ctl: &AudioControl, mic: bool) -> windows::core::Result<()> {
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let chosen = if mic { &ctl.mic_device } else { &ctl.system_device };
+        let wish = chosen.lock().unwrap().clone();
+        let dev = device(&en, &wish, mic)?;
+        let id = device_id(&dev)?;
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let fmt = stereo();
         let ours = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         let mut convert = audio::Convert::new(audio::RATE as u32, 2);
         if mic {
@@ -377,12 +458,7 @@ mod win {
             }
             if checked.elapsed() > Duration::from_secs(1) {
                 checked = Instant::now();
-                let changed = if mic {
-                    *ctl.mic_device.lock().unwrap() != wish
-                } else {
-                    false
-                };
-                if changed || (wish.is_empty() && device_id(&default()?)? != id) {
+                if *chosen.lock().unwrap() != wish || device_id(&device(&en, &wish, mic)?)? != id {
                     break;
                 }
             }
@@ -419,6 +495,10 @@ mod stub {
     pub fn mics() -> Vec<Device> {
         vec![]
     }
+    pub fn speakers() -> Vec<Device> {
+        vec![]
+    }
+    pub fn nudge(_: i32, _: i32) {}
     pub fn foreground_app() -> Option<String> {
         None
     }

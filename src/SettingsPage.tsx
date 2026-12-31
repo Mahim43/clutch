@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { bytes, call, clock, type Monitor, type Settings, type Status } from "./api";
+import { bytes, call, clock, useDevices, type Monitor, type Settings, type Status } from "./api";
 import { UpdateRow } from "./Updates";
 import { Button, Select, Slider, Switch } from "./ui";
 
@@ -49,10 +49,31 @@ function Hotkey({ value, set, label, taken, failed }: { value: string; set: (v: 
   );
 }
 
+/** Plays the microphone back, just like it will sound in a recording. */
+function MicTest({ st, systemOn, fail }: { st: Status; systemOn: boolean; fail: (e: unknown) => void }) {
+  const [wish, setWish] = useState<boolean | null>(null), on = wish ?? st.micTest;
+  const turn = (v: boolean) => { setWish(v); call("mic_test", { on: v }).catch((e) => { setWish(null); fail(e); }); };
+  // The app also ends the test by itself, when the window is closed.
+  useEffect(() => { if (wish === st.micTest) setWish(null); }, [wish, st.micTest]);
+  useEffect(() => () => void call("mic_test", { on: false }), []);
+  const level = on ? Math.sqrt(Math.min(st.micLevel, 1)) : 0;
+  return (
+    <Row name="Test microphone" hint={!on ? "Talk and hear yourself the way a recording will sound. Use headphones to avoid an echo." : st.capturing && systemOn ? "You can hear yourself now. This also ends up in what is being recorded." : "You can hear yourself now. Change the volume above until it sounds right."}>
+      <div className="flex items-center gap-3">
+        <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)} className="h-2 w-40 overflow-hidden rounded-full bg-line">
+          <div className={`h-full origin-left rounded-full transition-transform duration-100 ${level > 0.95 ? "bg-rec" : "bg-good"}`} style={{ transform: `scaleX(${level})` }} />
+        </div>
+        <Button className="w-32" aria-pressed={on} tone={on ? "replay" : "plain"} onClick={() => turn(!on)}>{on ? "Stop test" : "Start test"}</Button>
+      </div>
+    </Row>
+  );
+}
+
 export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status; update: (p: Partial<Settings>) => void; fail: (e: unknown) => void }) {
-  const [mons, setMons] = useState<Monitor[]>([]), [mics, setMics] = useState<{ id: string; name: string }[]>([]);
+  const [mons, setMons] = useState<Monitor[]>([]);
+  const mics = useDevices("mics"), speakers = useDevices("speakers");
   const [copied, setCopied] = useState(false);
-  useEffect(() => { call<Monitor[]>("monitors").then(setMons, fail); call<typeof mics>("mics").then(setMics, fail); }, []);
+  useEffect(() => { call<Monitor[]>("monitors").then(setMons, fail); }, []);
   const mon = mons.find((m) => m.id === s.monitor) ?? mons[0];
   const heights = [2160, 1440, 1080, 720, 480].filter((h) => !mon || h < mon.height);
   const perHour = (s.bitrateMbps * 1e6 / 8) * 3600, buffer = (s.bitrateMbps * 1e6 / 8) * s.replaySecs;
@@ -80,7 +101,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
         <Row name="Screen"><Select label="Screen" value={mons.some((m) => m.id === s.monitor) ? s.monitor : ""} set={(v) => update({ monitor: v })} options={[["", "Main screen"], ...mons.map((m, i): [string, string] => [m.id, `Screen ${i + 1}: ${m.width} × ${m.height}, ${m.hz} Hz`])]} /></Row>
         <Row name="Resolution"><Select label="Resolution" value={heights.includes(s.height) ? s.height : 0} set={(v) => update({ height: +v })} options={[[0, mon ? `Same as screen (${mon.height}p)` : "Same as screen"], ...heights.map((h): [number, string] => [h, `${h}p`])]} /></Row>
         <Row name="Frame rate"><Select label="Frame rate" value={s.fps} set={(v) => update({ fps: +v })} options={[30, 60].map((f) => [f, `${f} fps`])} /></Row>
-        <Row name="Bitrate" hint={`A recording takes about ${bytes(perHour)} per hour.`}><Slider label="Bitrate" min={15} max={150} step={5} value={s.bitrateMbps} set={(v) => update({ bitrateMbps: v })} show={(v) => `${v} Mbps`} /></Row>
+        <Row name="Bitrate" hint={`A recording takes about ${bytes(perHour)} per hour.`}><Slider label="Bitrate" min={5} max={150} step={5} value={s.bitrateMbps} set={(v) => update({ bitrateMbps: v })} show={(v) => `${v} Mbps`} /></Row>
         <Row name="Format" hint="H.264 plays everywhere. HEVC looks better at the same size but needs a newer player."><Select label="Format" value={s.codec} set={(v) => update({ codec: v })} options={[["h264", "H.264"], ["hevc", "HEVC (H.265)"]]} /></Row>
         <Row name="Encoder" hint="If clips ever come out broken, switch to CPU. It avoids the graphics driver but costs game performance.">
           <Select label="Encoder" value={s.encoder} set={(v) => update({ encoder: v })} options={enc.filter(([k]) => k === "auto" || k === s.encoder || !st.probed || st.encoders.includes(k))} />
@@ -90,11 +111,15 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
 
       <Group title="Audio">
         <Row name="PC sound"><Switch label="PC sound" on={s.systemOn} set={(v) => update({ systemOn: v })} /></Row>
-        {s.systemOn && <Row name="PC sound volume"><Slider label="PC sound volume" min={0} max={200} step={5} value={s.systemVolume} set={(v) => update({ systemVolume: v })} show={(v) => `${v}%`} /></Row>}
+        {s.systemOn && <>
+          <Row name="PC sound to record"><Select label="PC sound to record" value={s.systemDevice} set={(v) => update({ systemDevice: v })} options={speakers(s.systemDevice)} /></Row>
+          <Row name="PC sound volume"><Slider label="PC sound volume" mark={100} min={0} max={200} step={5} value={s.systemVolume} set={(v) => update({ systemVolume: v })} show={(v) => `${v}%`} /></Row>
+        </>}
         <Row name="Microphone"><Switch label="Microphone" on={s.micOn} set={(v) => update({ micOn: v })} /></Row>
         {s.micOn && <>
-          <Row name="Microphone to use"><Select label="Microphone to use" value={mics.some((m) => m.id === s.micDevice) ? s.micDevice : ""} set={(v) => update({ micDevice: v })} options={[["", "Windows default"], ...mics.map((m): [string, string] => [m.id, m.name])]} /></Row>
-          <Row name="Microphone volume"><Slider label="Microphone volume" min={0} max={200} step={5} value={s.micVolume} set={(v) => update({ micVolume: v })} show={(v) => `${v}%`} /></Row>
+          <Row name="Microphone to use"><Select label="Microphone to use" value={s.micDevice} set={(v) => update({ micDevice: v })} options={mics(s.micDevice)} /></Row>
+          <Row name="Microphone volume"><Slider label="Microphone volume" mark={100} min={0} max={200} step={5} value={s.micVolume} set={(v) => update({ micVolume: v })} show={(v) => `${v}%`} /></Row>
+          <MicTest st={st} systemOn={s.systemOn} fail={fail} />
         </>}
         <Row name="Separate tracks for editing" hint="Adds PC sound and microphone as their own tracks next to the normal mix."><Switch label="Separate tracks for editing" on={s.separateTracks} set={(v) => update({ separateTracks: v })} /></Row>
         <Row name="Audio quality"><Select label="Audio quality" value={s.audioKbps} set={(v) => update({ audioKbps: +v })} options={[128, 192, 256, 320].map((k) => [k, `${k} kbps`])} /></Row>

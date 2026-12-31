@@ -56,12 +56,13 @@ fn main() {
             "rec" => println!("rec {:?}", e.start_recording()),
             "stop" => println!("stop {:?}", e.stop_recording()),
             "off" | "on" => { let mut s = e.settings(); s.replay_on = step == "on"; e.set_settings(s) }
+            "test" | "quiet" => e.set_mic_test(step == "test"),
             "kill" => { let _ = Command::new("taskkill").args(["/f", "/im", "ffmpeg.exe"]).status(); }
             "crash" => { println!("crash"); std::process::exit(9) }
             w => std::thread::sleep(Duration::from_secs(w[1..].parse().unwrap())),
         }
         let s = e.status();
-        println!("[{step}] cap={} buf={}s rec={:?} {}/{} {}x{} fps={:?} lvl={:.2} problem={:?} audio={:?}", s.capturing, s.buffered_secs, s.recording_since, s.encoder, s.method, s.width, s.height, s.real_fps, s.system_level, s.problem, s.audio_problem);
+        println!("[{step}] cap={} buf={}s rec={:?} {}/{} {}x{} slow={:?} lvl={:.2} problem={:?} audio={:?}", s.capturing, s.buffered_secs, s.recording_since, s.encoder, s.method, s.width, s.height, s.slow_fps, s.system_level, s.problem, s.audio_problem);
     }
     e.shutdown();
     println!("{}", e.report().lines().take(7).collect::<Vec<_>>().join("\n"));

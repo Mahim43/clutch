@@ -1,10 +1,14 @@
-**Fixed**
-- The microphone is now opened the way OBS does it, in its own format and as the default communications device, so noise suppression and equalizer effects set up in Windows are kept.
-- Clutch could add a faint static to sound by itself while keeping it in time with the picture. That is gone.
-- The taskbar shows the new icon.
+**New**
+- Microphone test in Settings: talk and hear yourself the way a recording will sound, with a live level bar.
+- Pick the microphone and the PC sound device right on the main page, or in Settings.
 
 **Changed**
-- Drop-down menus match the rest of the app.
+- The four cards on the main page are the same size.
+- Volume sliders have 100% marked in the middle and go up to 200%. Loud sound above 100% is rounded off instead of crackling.
+- The bitrate can go down to 5 Mbps.
+
+**Fixed**
+- "Only 13 of 60 fps are reaching the file" no longer shows up when the screen is just standing still. It now appears only when the PC really cannot keep up.
 
 **Install**
 1. If you have 0.1.2 or newer, click "Update now" in the pop-up. Otherwise download the `-setup.exe` file below and open it.

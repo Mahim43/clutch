@@ -175,6 +175,14 @@ pub struct Mixer {
     /// Percent, 0 while the source is off.
     pub system_gain: AtomicU32,
     pub mic_gain: AtomicU32,
+    /// The microphone volume, also while the microphone is off for recordings.
+    pub test_gain: AtomicU32,
+}
+
+/// Volumes above 100% round off loud peaks instead of cutting them flat.
+pub fn soften(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.9 { x } else { (0.9 + 0.1 * ((a - 0.9) / 0.1).tanh()).copysign(x) }
 }
 
 impl Mixer {
@@ -188,7 +196,7 @@ impl Mixer {
         out.clear();
         for (s, m) in s.iter().zip(&m) {
             let (s, m) = (s.map(|x| x * gs), m.map(|x| x * gm));
-            let mut put = |x: f32| out.extend_from_slice(&x.clamp(-1.0, 1.0).to_le_bytes());
+            let mut put = |x: f32| out.extend_from_slice(&soften(x).to_le_bytes());
             put(s[0] + m[0]);
             put(s[1] + m[1]);
             if split {
@@ -305,6 +313,14 @@ mod tests {
             t.push(i * 480, &[[0.1; 2]; 480]);
         }
         assert_eq!(t.t.lock().unwrap().buf.len(), KEEP_FRAMES);
+    }
+
+    #[test]
+    fn loud_sound_never_goes_past_full_level() {
+        for i in -400..=400 {
+            let (x, y) = (i as f32 / 100.0, soften(i as f32 / 100.0));
+            assert!(y.abs() <= 1.0 && (x.abs() > 0.9 || y == x) && y >= soften(x - 0.01));
+        }
     }
 
     #[test]

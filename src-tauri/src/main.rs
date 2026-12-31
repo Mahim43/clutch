@@ -86,6 +86,16 @@ fn mics() -> Vec<sys::Device> {
     sys::mics()
 }
 
+#[tauri::command(async)]
+fn speakers() -> Vec<sys::Device> {
+    sys::speakers()
+}
+
+#[tauri::command]
+fn mic_test(app: State<App>, on: bool) {
+    app.engine.set_mic_test(on);
+}
+
 /// Hotkeys are switched off while the settings page listens for a new one.
 #[tauri::command(async)]
 fn pause_hotkeys(handle: AppHandle, paused: bool) {
@@ -411,6 +421,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     main.on_window_event(move |ev| {
         if let WindowEvent::CloseRequested { api, .. } = ev {
             api.prevent_close();
+            h3.state::<App>().engine.set_mic_test(false);
             if h3.state::<App>().engine.settings().close_to_tray {
                 if let Some(w) = h3.get_webview_window("main") {
                     let _ = w.hide();
@@ -453,7 +464,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
-            status, settings, save_settings, monitors, mics, pause_hotkeys, save_clip, toggle_recording, pick_folder,
+            status, settings, save_settings, monitors, mics, speakers, mic_test, pause_hotkeys, save_clip, toggle_recording, pick_folder,
             library_list, library_rename, library_delete, library_favorite, library_open, open_output,
             version, report, update_found, update_check, update_install
         ])

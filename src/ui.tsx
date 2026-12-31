@@ -46,7 +46,7 @@ export function Switch({ on, set, label }: { on: boolean; set: (v: boolean) => v
 }
 
 /** A drop-down in Clutch's own style. The list opens above everything else. */
-export function Select({ value, set, options, label, compact }: { value: string | number; set: (v: string) => void; options: [string | number, string][]; label: string; compact?: boolean }) {
+export function Select({ value, set, options, label, compact, className = "" }: { value: string | number; set: (v: string) => void; options: [string | number, string][]; label: string; compact?: boolean; className?: string }) {
   const id = useId(), button = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false), [at, setAt] = useState(0), typed = useRef({ text: "", time: 0 });
   const now = Math.max(0, options.findIndex(([v]) => v === value));
@@ -90,9 +90,9 @@ export function Select({ value, set, options, label, compact }: { value: string 
   };
   return (
     <>
-      <button ref={button} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open ? `${id}-${at}` : undefined}
+      <button ref={button} type="button" role="combobox" title={compact ? options[now]?.[1] : undefined} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined} aria-activedescendant={open ? `${id}-${at}` : undefined}
         onClick={() => (open ? setOpen(false) : show())} onKeyDown={key}
-        className={`num flex h-9 max-w-72 shrink-0 items-center gap-2 rounded-lg pl-3 pr-2 text-left transition-colors ${open ? "bg-line" : "bg-raised hover:bg-line"} ${compact ? "" : "min-w-44"}`}>
+        className={`num flex h-9 max-w-72 shrink-0 items-center gap-2 rounded-lg pl-3 pr-2 text-left transition-colors ${open ? "bg-line" : "bg-raised hover:bg-line"} ${compact ? "" : "min-w-44"} ${className}`}>
         <span className="min-w-0 flex-1 truncate">{options[now]?.[1]}</span>
         <span className={`text-dim transition-transform duration-200 ${open ? "rotate-180" : ""}`}><Icon name="down" size={16} /></span>
       </button>
@@ -113,15 +113,18 @@ export function Select({ value, set, options, label, compact }: { value: string 
 }
 
 /** Moves freely while dragging and reports the value once it is let go. */
-export function Slider({ value, set, min, max, step = 1, label, show }: { value: number; set: (v: number) => void; min: number; max: number; step?: number; label: string; show: (v: number) => string }) {
+export function Slider({ value, set, min, max, step = 1, label, show, mark }: { value: number; set: (v: number) => void; min: number; max: number; step?: number; label: string; show: (v: number) => string; mark?: number }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const done = () => v !== value && set(v);
   return (
     <div className="flex items-center gap-3">
+      <span className="relative flex">
+        {mark !== undefined && <span aria-hidden="true" className="pointer-events-none absolute top-full h-1.5 w-0.5 -translate-x-1/2 rounded-full bg-dim" style={{ left: `calc(8px + (100% - 16px) * ${(mark - min) / (max - min)})` }} />}
       <input type="range" aria-label={label} aria-valuetext={show(v)} min={min} max={max} step={step} value={v} className="w-52"
         style={{ "--fill": `${((v - min) / (max - min)) * 100}%` } as React.CSSProperties}
         onChange={(e) => setV(+e.target.value)} onPointerUp={done} onKeyUp={done} onBlur={done} />
+      </span>
       <span className="num w-20 text-right text-dim">{show(v)}</span>
     </div>
   );

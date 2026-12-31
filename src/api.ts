@@ -1,18 +1,19 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useEffect, useState } from "react";
 import { mockInvoke, mockListen, mockSrc } from "./mock";
 
 export interface Settings {
   version: number; replayOn: boolean; replaySecs: number; monitor: string; height: number; fps: number; bitrateMbps: number;
   codec: string; encoder: string; cursor: boolean;
-  systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string;
+  systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string; systemDevice: string;
   separateTracks: boolean; audioKbps: number; outputDir: string; bufferDir: string; clipsLimitGb: number;
   hotkeyClip: string; hotkeyRecord: string; hotkeyReplay: string;
   notify: boolean; startWithWindows: boolean; closeToTray: boolean;
 }
 export interface Status {
   replayOn: boolean; capturing: boolean; bufferedSecs: number; bufferBytes: number; recordingSince: number | null;
-  encoder: string; method: string; width: number; height: number; fps: number; realFps: number | null; saving: number; saveProgress: number;
+  encoder: string; method: string; width: number; height: number; fps: number; slowFps: number | null; micTest: boolean; saving: number; saveProgress: number;
   systemLevel: number; micLevel: number; audioProblem: string | null; problem: string | null;
   pendingSettings: boolean; encoders: string[]; probed: boolean; hotkeyErrors: string[];
 }
@@ -21,6 +22,7 @@ export interface Item {
   meta: { secs: number; width: number; height: number; thumb: string | null } | null;
 }
 export interface Monitor { id: string; width: number; height: number; hz: number; primary: boolean }
+export interface Device { id: string; name: string }
 export interface Update { version: string; notes: string; size: number }
 export type EngineEvent =
   | { kind: "saving"; what: "clip" | "recording" }
@@ -39,6 +41,19 @@ export function on<T>(event: string, fn: (p: T) => void): () => void {
   if (!real) return mockListen(event, fn as (p: unknown) => void);
   const off = listen<T>(event, (e) => fn(e.payload));
   return () => void off.then((f) => f());
+}
+
+/** Microphones or speakers, for a drop-down. */
+export function useDevices(cmd: "mics" | "speakers", label = "Windows default"): (chosen: string) => [string, string][] {
+  const [list, setList] = useState<Device[]>([]);
+  useEffect(() => {
+    const load = () => void call<Device[]>(cmd).then(setList, () => {});
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+  return (chosen) => [["", label], ...list.map((d): [string, string] => [d.id, d.name]),
+    ...(chosen && list.length && !list.some((d) => d.id === chosen) ? [[chosen, "Not connected, using default"] as [string, string]] : [])];
 }
 
 export const clock = (s: number) => {

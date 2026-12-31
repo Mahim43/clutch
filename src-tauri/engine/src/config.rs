@@ -19,10 +19,11 @@ pub struct Settings {
     pub codec: String,
     /// auto | nvenc | amf | qsv | x264
     pub encoder: String,
-    /// auto | wgc | dda
     pub cursor: bool,
     pub system_on: bool,
     pub system_volume: u32,
+    /// Speakers or headphones to record, or empty for the Windows default.
+    pub system_device: String,
     pub mic_on: bool,
     pub mic_volume: u32,
     pub mic_device: String,
@@ -54,6 +55,7 @@ impl Default for Settings {
             cursor: true,
             system_on: true,
             system_volume: 100,
+            system_device: String::new(),
             mic_on: true,
             mic_volume: 100,
             mic_device: String::new(),
@@ -77,7 +79,7 @@ impl Settings {
     pub fn sanitize(&mut self) {
         self.replay_secs = self.replay_secs.clamp(10, 900);
         self.fps = if self.fps < 45 { 30 } else { 60 };
-        self.bitrate_mbps = self.bitrate_mbps.clamp(15, 150);
+        self.bitrate_mbps = self.bitrate_mbps.clamp(5, 150);
         self.audio_kbps = self.audio_kbps.clamp(64, 320);
         self.system_volume = self.system_volume.min(200);
         self.mic_volume = self.mic_volume.min(200);
@@ -136,10 +138,10 @@ mod tests {
     #[test]
     fn old_settings_move_to_the_new_defaults_once() {
         let p = std::env::temp_dir().join(format!("clutch-cfg-{}.json", std::process::id()));
-        std::fs::write(&p, r#"{"replayOn":true,"micOn":false,"replaySecs":1800,"fps":144,"bitrateMbps":5}"#).unwrap();
+        std::fs::write(&p, r#"{"replayOn":true,"micOn":false,"replaySecs":1800,"fps":144,"bitrateMbps":2}"#).unwrap();
         let mut s = Settings::load(&p).unwrap();
         assert_eq!((s.replay_on, s.mic_on, s.system_on), (false, true, true));
-        assert_eq!((s.replay_secs, s.fps, s.bitrate_mbps), (900, 60, 15));
+        assert_eq!((s.replay_secs, s.fps, s.bitrate_mbps), (900, 60, 5));
         // A later choice is kept.
         s.replay_on = true;
         s.save(&p).unwrap();
