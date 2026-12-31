@@ -1,12 +1,33 @@
-# Builds the installer and publishes a release when a version tag such as v0.1.2 is pushed.
+# Publishes a release when main gets a version in package.json that has none yet.
+# Pushes that keep the version number do nothing.
 name: Release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 permissions:
-  contents: write
+  contents: read
+concurrency: release
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="v$(jq -r .version package.json)"
+          if gh api "repos/$GITHUB_REPOSITORY/releases" --paginate -q '.[].tag_name' > tags; then
+            grep -qxF "$tag" tags && echo "$tag is already released" || echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
   release:
+    needs: check
+    if: needs.check.outputs.tag
+    permissions:
+      contents: write
     runs-on: windows-latest
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
@@ -14,8 +35,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - name: The tag must match the app's version
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - name: Fetch FFmpeg
         run: |
           curl -fsSLo ffmpeg.whl https://files.pythonhosted.org/packages/d9/07/73b19acba7237928a8199c5526d9370b842bf51db457c4cbe835d7d2b9cd/imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl
@@ -27,5 +46,7 @@ jobs:
         run: cargo test --release -p clutch-engine --lib
       - run: npm run tauri build
       - name: Publish
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe --verify-tag --latest --title "Clutch ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: gh release create "$TAG" src-tauri/target/release/bundle/nsis/*-setup.exe --target "$GITHUB_SHA" --latest --title "Clutch ${TAG#v}" --notes-file RELEASE_NOTES.md
