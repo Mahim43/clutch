@@ -49,7 +49,7 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
     }
     case "settings": return settings;
     case "save_settings": return (settings = a.settings);
-    case "version": return "0.2.2";
+    case "version": return "0.2.3";
     case "report": return "report";
     case "update_found": case "update_check":
       return location.search.includes("update") ? { version: "0.1.3", size: 31e6, notes: "**New**\n- Trim clips inside the app\n\n**Fixed**\n- The library loads faster" } : null;
@@ -70,7 +70,7 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
       return items[0].path;
     }
     case "library_edit_stop": stopEdit = true; return;
-    case "overlay_hide": case "overlay_focus": case "open_main": (window as any).lastCall = [cmd, a]; return;
+    case "overlay_hide": case "overlay_drawn": case "open_main": (window as any).lastCall = [cmd, a]; return;
     case "mic_test": testing = a.on; return;
     case "save_clip": {
       emit("engine", { kind: "saving", what: "clip" });

@@ -8,10 +8,20 @@ import { CloseButton, Keys, loudness, Meter, Select, Slider, Switch } from "./ui
 import logo from "./logo.png";
 import "./style.css";
 
+/** For the problem report: whether the menu is really being drawn. */
+function count() {
+  let frames = 0, raf = 0;
+  const tick = () => { frames++; raf = requestAnimationFrame(tick); };
+  raf = requestAnimationFrame(tick);
+  setTimeout(() => { cancelAnimationFrame(raf); call("overlay_drawn", { frames, seen: !document.hidden }).catch(() => {}); }, 1000);
+}
+
 /** The side menu that slides in over a game. */
 function Overlay() {
   const [open, setOpen] = useState(!real), [leaving, setLeaving] = useState(false);
-  useEffect(() => on<boolean>("overlay", (v) => { setLeaving(!v); if (v) setOpen(true); }), []);
+  useEffect(() => on<boolean>("overlay", (v) => { setLeaving(!v); if (v) { setOpen(true); count(); } }), []);
+  // The game keeps the keyboard then, so nothing can be typed here.
+  useEffect(() => on<boolean>("overlay-passive", (v) => void document.body.classList.toggle("passive", v)), []);
   useEffect(() => {
     if (!leaving) return;
     const t = setTimeout(() => { setOpen(false); setLeaving(false); call("overlay_hide").catch(() => {}); }, 170);

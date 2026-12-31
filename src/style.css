@@ -31,6 +31,7 @@ body { @apply bg-page text-ink font-sans text-[14px] select-none overflow-hidden
 button { cursor: pointer; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--color-replay); outline-offset: 2px; }
+.passive .typing { display: none; }
 .num { font-variant-numeric: tabular-nums; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 .film::-webkit-scrollbar { width: 6px; height: 6px; }

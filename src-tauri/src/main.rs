@@ -206,7 +206,7 @@ fn version() -> &'static str {
 
 #[tauri::command(async)]
 fn report(app: State<App>) -> String {
-    format!("Clutch {}\n{}", version(), app.engine.report())
+    format!("Clutch {}\nside menu: {}\n{}", version(), OVER_GAME.lock().unwrap(), app.engine.report())
 }
 
 /// The update found earlier, without asking GitHub again.
@@ -390,6 +390,23 @@ fn window(_: &tauri::WebviewWindow) -> isize {
     0
 }
 
+/// The browser inside our windows stops drawing a window that it thinks is covered, and
+/// it only looks again when another window becomes active. Over a full screen game that
+/// never happens, so the menu and the notes were there but stayed invisible. All windows
+/// need the same arguments. The first features and the last switch are Tauri's own.
+const BROWSER: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
+
+/// Games that turned out to minimize themselves when the menu became active.
+static LEAVERS: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// How the menu last opened over a game, for the report.
+static OVER_GAME: Mutex<String> = Mutex::new(String::new());
+
+/// Sent by the menu: how often it was drawn in its first second.
+#[tauri::command]
+fn overlay_drawn(frames: u32, seen: bool) {
+    *OVER_GAME.lock().unwrap() += &format!(", drawn {frames} times in the first second, page visible: {seen}");
+}
+
 /// The side menu over the game. It fills the captured screen, see-through, so a
 /// click next to the menu can close it. Screen sharing and screenshots show it:
 /// hiding a window from them turns the whole picture black on some PCs.
@@ -406,7 +423,10 @@ fn toggle_overlay(h: &AppHandle) {
     sys::remember_front();
     // Becoming active would throw such a game back to the desktop. The menu then only
     // lies on top, and the game keeps the keyboard.
-    let passive = sys::exclusive_game();
+    let game = sys::foreground_app().unwrap_or_default();
+    let passive = sys::exclusive_game() || !game.is_empty() && LEAVERS.lock().unwrap().contains(&game);
+    *OVER_GAME.lock().unwrap() = format!("game stays active: {passive}, {}", sys::full_screen_report());
+    let _ = w.emit_to("overlay", "overlay-passive", passive);
     match mon {
         Some(m) if passive => {
             sys::show_passive(window(&w), m);
@@ -425,57 +445,39 @@ fn toggle_overlay(h: &AppHandle) {
                 let _ = w.set_position(PhysicalPosition::new(m.x, m.y));
                 let _ = w.set_size(PhysicalSize::new(m.width, m.height));
             }
-            activate_overlay(&w);
+            sys::passive(window(&w), false);
+            let _ = w.show();
+            let _ = w.set_focus();
         }
     }
     let _ = w.emit_to("overlay", "overlay", true);
-    std::thread::spawn(move || watch_overlay(&w, passive));
-}
-
-fn activate_overlay(w: &tauri::WebviewWindow) {
-    sys::passive(window(w), false);
-    let _ = w.show();
-    let _ = w.set_focus();
+    std::thread::spawn(move || watch_overlay(&w, passive, game));
 }
 
 /// Keeps the menu usable and on top for as long as it is open.
-fn watch_overlay(w: &tauri::WebviewWindow, mut passive: bool) {
+fn watch_overlay(w: &tauri::WebviewWindow, passive: bool, game: String) {
     static TURN: AtomicU32 = AtomicU32::new(0);
     let turn = TURN.fetch_add(1, Relaxed) + 1;
-    let (mut last, mut home, mut pulls, mut restored) = ((0, 0), (0, 0), 0, 0);
+    let mut restored = 0;
     for n in 0u32.. {
         std::thread::sleep(Duration::from_millis(20));
         if TURN.load(Relaxed) != turn || !w.is_visible().unwrap_or(false) {
             return;
         }
         if passive {
-            let at = sys::free_mouse();
-            // A game that keeps pulling the mouse back to one spot leaves no way to
-            // click anything. Then the menu has to become the active window after all.
-            if at != last {
-                if at == home { pulls += 1 } else if last != home { (home, pulls) = (at, 0) }
-                last = at;
-            }
-            if pulls >= 8 {
-                passive = false;
-                activate_overlay(w);
-            }
+            sys::free_mouse();
         }
         if n % 10 == 0 {
             // Give up on a game that insists on staying minimized.
             if restored < 3 && sys::restore_behind() {
                 restored += 1;
+                let mut l = LEAVERS.lock().unwrap();
+                if !game.is_empty() && !l.contains(&game) {
+                    l.push(game.clone());
+                }
             }
             sys::raise(window(w));
         }
-    }
-}
-
-/// Typing needs the keyboard, so the menu becomes the active window.
-#[tauri::command(async)]
-fn overlay_focus(handle: AppHandle) {
-    if let Some(w) = handle.get_webview_window("overlay") {
-        activate_overlay(&w);
     }
 }
 
@@ -568,6 +570,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let hidden = std::env::args().any(|a| a == "--hidden");
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Clutch")
+        .additional_browser_args(BROWSER)
         .inner_size(1120.0, 760.0)
         .min_inner_size(820.0, 600.0)
         .background_color(tauri::window::Color(0x14, 0x14, 0x15, 255))
@@ -583,6 +586,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     let _toast = WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("toast.html".into()))
         .title("Clutch notification")
+        .additional_browser_args(BROWSER)
         .inner_size(340.0, 92.0)
         .transparent(true)
         .decorations(false)
@@ -600,6 +604,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let overlay = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
         .title("Clutch overlay")
+        .additional_browser_args(BROWSER)
         .inner_size(1280.0, 720.0)
         .transparent(true)
         .decorations(false)
@@ -668,7 +673,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             status, settings, save_settings, monitors, mics, mic_test, pause_hotkeys, save_clip, toggle_recording, pick_folder,
             library_list, library_rename, library_delete, library_favorite, library_open, library_strip, library_edit, library_edit_stop, open_output,
-            overlay_hide, overlay_focus, open_main,
+            overlay_hide, overlay_drawn, open_main,
             version, report, update_found, update_check, update_install
         ])
         .run(tauri::generate_context!())

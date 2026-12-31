@@ -213,15 +213,44 @@ mod win {
         let _ = unsafe { ShowWindow(HWND(window as _), SW_HIDE) };
     }
 
-    /// Let the mouse leave the area that a game holds it in, and say where it is.
-    pub fn free_mouse() -> (i32, i32) {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        let mut p = Default::default();
+    /// Let the mouse leave the area that a game holds it in.
+    pub fn free_mouse() {
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::ClipCursor(None) };
+    }
+
+    /// What decides whether a window can be seen above the game in front. Windows
+    /// normally allows it, but its "full screen optimizations" can be switched off.
+    pub fn full_screen_report() -> String {
+        use windows::Win32::System::Registry::*;
+        use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+        let number = |name: &str| unsafe {
+            let (mut v, mut n) = (0u32, 4u32);
+            let r = RegGetValueW(HKEY_CURRENT_USER, windows::core::w!("System\\GameConfigStore"), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n));
+            if r.is_ok() { v.to_string() } else { "none".into() }
+        };
+        let path = path_of(owner(unsafe { GetForegroundWindow() })).unwrap_or_default();
+        let off = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().any(|root| unsafe {
+            let mut v = [0u16; 512];
+            let mut n = 1024u32;
+            RegGetValueW(root, windows::core::w!("Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers"), &HSTRING::from(path.as_str()), RRF_RT_REG_SZ, None, Some(v.as_mut_ptr() as _), Some(&mut n)).is_ok()
+                && String::from_utf16_lossy(&v).contains("DISABLEDXMAXIMIZEDWINDOWEDMODE")
+        });
+        format!(
+            "screen state {}, optimizations off for this game: {off}, FSEBehaviorMode {}, HonorUserFSEBehaviorMode {}, DXGIHonorFSEWindowsCompatible {}",
+            unsafe { SHQueryUserNotificationState() }.map_or(0, |s| s.0), number("GameDVR_FSEBehaviorMode"), number("GameDVR_HonorUserFSEBehaviorMode"), number("GameDVR_DXGIHonorFSEWindowsCompatible")
+        )
+    }
+
+    fn path_of(pid: u32) -> Option<String> {
         unsafe {
-            let _ = ClipCursor(None);
-            let _ = GetCursorPos(&mut p);
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
+            let _ = CloseHandle(h);
+            r.ok()?;
+            Some(String::from_utf16_lossy(&buf[..n as usize]))
         }
-        (p.x, p.y)
     }
 
     /// Some games minimize themselves when they are no longer active. Put the game
@@ -249,13 +278,7 @@ mod win {
             if pid == 0 || pid == std::process::id() {
                 return None;
             }
-            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; 1024];
-            let mut n = buf.len() as u32;
-            let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n);
-            let _ = CloseHandle(h);
-            r.ok()?;
-            let path = String::from_utf16_lossy(&buf[..n as usize]);
+            let path = path_of(pid)?;
             Some(std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned())
         }
     }
@@ -618,8 +641,9 @@ mod stub {
     pub fn passive(_: isize, _: bool) {}
     pub fn show_passive(_: isize, _: &Monitor) {}
     pub fn hide(_: isize) {}
-    pub fn free_mouse() -> (i32, i32) {
-        (0, 0)
+    pub fn free_mouse() {}
+    pub fn full_screen_report() -> String {
+        String::new()
     }
     pub fn restore_behind() -> bool {
         false

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, bytes, call, clock, fileSrc, here, title, type Item } from "./api";
+import { ago, bytes, call, clock, fileSrc, title, type Item } from "./api";
 import { Editor } from "./Editor";
 import { Delete } from "./Library";
 import { type Open } from "./state";
@@ -59,7 +59,7 @@ export function Viewer({ open, setOpen, items, fail, reload, strip: withStrip, w
           <header className="flex h-14 items-center gap-3 pl-4 pr-3">
             <div className="min-w-0 flex-1">
               {name === null ? <div className="truncate font-medium" title={item.name}>{edit ? `Edit ${title(item.name)}` : title(item.name)}</div> : (
-                <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => { e.target.select(); if (here === "overlay") void call("overlay_focus"); }}
+                <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => e.target.select()}
                   onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(null); } }} className="h-8 w-full rounded-md bg-raised px-2" />
               )}
               {name === null && <div className="num truncate text-[13px] text-mute">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}
@@ -81,7 +81,7 @@ export function Viewer({ open, setOpen, items, fail, reload, strip: withStrip, w
                 <Button tone="main" disabled={broken} onClick={() => setMode("edit")}><Icon name="scissors" /> Edit</Button>
                 <span className="flex-1" />
                 <Button tone="ghost" aria-label={item.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={item.favorite} className={item.favorite ? "text-replay" : ""} onClick={() => call("library_favorite", { path: item.path, on: !item.favorite }).then(reload, fail)}><Icon name="star" fill={item.favorite} /></Button>
-                <Button tone="ghost" onClick={() => setName(item.name)}><Icon name="edit" /> Rename</Button>
+                <Button tone="ghost" className="typing" onClick={() => setName(item.name)}><Icon name="edit" /> Rename</Button>
                 <Button tone="ghost" onClick={() => call("library_open", { path: item.path, reveal: true }).catch(fail)}><Icon name="folder" /> Show in folder</Button>
                 <Button tone="ghost" onClick={() => setMode("delete")}><Icon name="trash" /> Delete</Button>
               </div>
