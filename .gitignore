@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules/
+dist/
+target/
+src-tauri/gen/
+*.tsbuildinfo
+
+# Bundled ffmpeg (100 MB, see README) and installers
+src-tauri/bin/
+*.exe
+*.msi
+*.zip
+
+# Secrets and signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.jks
+credentials*.json
+secrets*.json
+
+# Personal data the app writes, in case it is pointed at this folder
+*.mp4
+*.mkv
+*.ts.part
+*.part
+buffer/
+/settings.json
+notes.json
+recording.json
+
+# Logs, editors, OS
+*.log
+.vscode/
+.idea/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

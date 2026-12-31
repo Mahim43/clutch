@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans";
+
+@theme {
+  --font-sans: "Instrument Sans Variable", "Segoe UI", sans-serif;
+  --color-deep: #17151d;
+  --color-panel: #211e29;
+  --color-raised: #2d2937;
+  --color-line: #3a3546;
+  --color-ink: #efebf5;
+  --color-dim: #a79fb5;
+  --color-replay: #ffc24b;
+  --color-rec: #ff5a5f;
+  --color-good: #7fd8a6;
+}
+
+html { color-scheme: dark; }
+body { @apply bg-deep text-ink font-sans text-[14px] select-none overflow-hidden; }
+#root { height: 100vh; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--color-replay); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 5px; border: 2px solid var(--color-deep); }
+
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes pulse-dot { 50% { opacity: 0.35; } }
+.rise { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.live-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+input[type="range"] { appearance: none; height: 20px; background: none; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--color-replay) var(--fill, 50%), var(--color-line) var(--fill, 50%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%;
+  background: var(--color-ink); transition: transform 0.12s;
+}
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.2); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

@@ -1,0 +1,27 @@
+# Clutch
+
+Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind, Rust engine, ffmpeg.
+
+## How it works
+- One ffmpeg process captures the screen and writes one-second MPEG-TS segments to the buffer folder.
+  Clips and recordings are both cut from those segments without re-encoding, so only one encoder session runs.
+- A segment is complete by itself. A crash loses at most about a second, and an interrupted recording
+  is finished on the next start.
+- Finished files are read back and decoded in software at both ends before they count as saved.
+  If that fails, the raw footage is kept instead.
+- Capture and encoder combinations are tried in order until one works (`engine/src/ff.rs`, `plans`).
+- Audio comes from WASAPI and is placed on a wall-clock timeline (`engine/src/audio.rs`).
+- If capture fails, look at `last-capture.log` in the buffer folder.
+
+## Build
+`src-tauri/bin/ffmpeg.exe` is not part of the source. It is the FFmpeg 9.0.2 GPL build from the
+`imageio-ffmpeg` 0.8.2 Windows wheel on PyPI. It needs `gfxcapture`, `ddagrab` and `scale_d3d11`.
+
+    npm install
+    npm run tauri build                                      # on Windows
+    npm run tauri build -- --target x86_64-pc-windows-gnu    # on Linux, with mingw-w64 and nsis
+
+## Test
+    cargo test -p clutch-engine          # in src-tauri
+    npm run dev                          # the window with made-up data at localhost:1420
+    engine/examples/scenario.rs          # end-to-end run, works under Wine
