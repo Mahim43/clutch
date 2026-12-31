@@ -95,6 +95,23 @@ pub fn select(gens: &[Gen], from: u64, to: u64) -> Vec<Vec<Gen>> {
     runs
 }
 
+/// What a clip covers, in whole segments of the running capture. It ends with the
+/// second in which the key was pressed, is never longer than `secs`, and starts
+/// where the last clip ended if that is later. `None` if nothing new is left.
+pub fn clip_span(live: Option<u64>, now: u64, secs: u32, last_end: u64) -> Option<(u64, u64)> {
+    let to = live.filter(|&e| e <= now).map_or(now, |e| e + ((now - e) / SEG_MS + 1) * SEG_MS);
+    let from = (to - secs as u64 * SEG_MS).max(last_end);
+    (from < to).then_some((from, to))
+}
+
+/// Only segments that start inside `[from, to)`, so a clip never runs over.
+pub fn whole(gens: &mut [Gen], from: u64, to: u64) {
+    for g in gens {
+        let e = g.epoch_ms;
+        g.segs.retain(|&n| (from..to).contains(&(e + n as u64 * SEG_MS)));
+    }
+}
+
 /// Drop segments that ended before `keep_from`, and folders left empty.
 /// `live` is the folder that ffmpeg is still writing to.
 pub fn prune(gens: &[Gen], keep_from: u64, live: Option<u64>) {
@@ -129,6 +146,30 @@ mod tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0][0].segs.first(), Some(&60));
         assert_eq!(runs[0][0].segs.last(), Some(&90));
+    }
+
+    #[test]
+    fn clips_have_the_set_length_and_never_overlap() {
+        let all = gen(10_000, 0..200, 1);
+        let take = |live, now, last| {
+            let (from, to) = clip_span(live, now, 30, last)?;
+            let mut g = [gen(3_300, 0..6, 1), all.clone()];
+            whole(&mut g, from, to);
+            Some((select(&g, from, to).iter().flatten().map(|g| g.segs.len()).sum::<usize>(), to))
+        };
+        // Whenever the key is pressed, it is 30 seconds and not 31.
+        for ms in 0..1000 {
+            assert_eq!(take(Some(10_000), 100_000 + ms, 0).unwrap().0, 30);
+        }
+        // Again 15 seconds later: only what came after the first clip.
+        let (_, end) = take(Some(10_000), 100_400, 0).unwrap();
+        assert_eq!(take(Some(10_000), 115_400, end).unwrap().0, 15);
+        // Spamming the key inside the same second gives nothing new.
+        assert!(take(Some(10_000), 100_900, end).is_none());
+        // Long after, it is the full length again.
+        assert_eq!(take(Some(10_000), 170_000, end).unwrap().0, 30);
+        // Across a restart of the capture it is never longer.
+        assert!(take(Some(10_000), 35_250, 0).unwrap().0 <= 30);
     }
 
     #[test]

@@ -107,6 +107,8 @@ struct State {
     /// Oldest moment each running export still needs.
     holds: Vec<(u64, u64)>,
     next_hold: u64,
+    /// Where the last clip ended. The next one starts there or later.
+    clipped_to: u64,
     /// Saves still waiting for their last second to reach the disk.
     waiting: u32,
     last_tick: Option<Instant>,
@@ -117,6 +119,9 @@ struct State {
     /// How the last few capture processes ended, for the report.
     ends: Vec<String>,
 }
+
+/// Not a fault, only a key pressed twice.
+pub const ALREADY_CLIPPED: &str = "This moment is already in your last clip";
 
 pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -468,17 +473,22 @@ impl Engine {
 
     pub fn save_clip(&self) -> Result<(), String> {
         let now = now_ms();
-        let (from, base) = {
-            let st = self.st.lock().unwrap();
+        let (from, to, base) = {
+            let mut st = self.st.lock().unwrap();
             if !st.settings.replay_on {
                 return Err("Instant replay is off".into());
             }
             if st.buffer.0 == 0 {
                 return Err(st.problem.clone().unwrap_or("Nothing has been captured yet".into()));
             }
-            (now - st.settings.replay_secs as u64 * 1000, st.settings.output_dir.join("Clips"))
+            let live = st.live.as_ref().map(|l| l.epoch_ms);
+            let Some((from, to)) = segments::clip_span(live, now, st.settings.replay_secs, st.clipped_to) else {
+                return Err(ALREADY_CLIPPED.into());
+            };
+            st.clipped_to = to;
+            (from, to, st.settings.output_dir.join("Clips"))
         };
-        self.save(What::Clip, from, now, base, file_name(now))
+        self.save(What::Clip, from, to, base, file_name(now))
     }
 
     pub fn start_recording(&self) -> Result<(), String> {
@@ -564,8 +574,19 @@ impl Engine {
         if let Some((epoch, writing)) = live {
             gens.iter_mut().filter(|g| g.epoch_ms == epoch).for_each(|g| g.segs.retain(|&n| n < writing));
         }
+        if what == What::Clip {
+            segments::whole(&mut gens, from, to);
+        }
         let runs = segments::select(&gens, from, to);
+        // What a failed clip did not save is left for the next one.
+        let give_back = || {
+            if what == What::Clip {
+                let mut st = self.st.lock().unwrap();
+                st.clipped_to = st.clipped_to.min(from);
+            }
+        };
         if runs.is_empty() {
+            give_back();
             return self.emit(Event::Failed { what, message: "No footage was captured in that time".into() });
         }
         for run in runs {
@@ -576,6 +597,9 @@ impl Engine {
                 Ok(()) => self.emit(Event::Saved { what, path: out, secs }),
                 Err(f) => {
                     let mut message = f.message;
+                    if !f.kept {
+                        give_back();
+                    }
                     if !f.kept && what == What::Recording {
                         if let Some(d) = set_aside(buffer, name, &run) {
                             message += &format!(". The footage was kept in {}", d.display());

@@ -48,7 +48,7 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
     }
     case "settings": return settings;
     case "save_settings": return (settings = a.settings);
-    case "version": return "0.1.5";
+    case "version": return "0.1.6";
     case "report": return "report";
     case "update_found": case "update_check":
       return location.search.includes("update") ? { version: "0.1.3", size: 31e6, notes: "**New**\n- Trim clips inside the app\n\n**Fixed**\n- The library loads faster" } : null;

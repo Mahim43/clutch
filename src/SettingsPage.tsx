@@ -88,7 +88,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
 
       <Group title="Instant replay">
         <Row name="Keep replay running" hint="Holds the last moments all the time so you can clip them afterwards."><Switch label="Keep replay running" on={s.replayOn} set={(v) => update({ replayOn: v })} /></Row>
-        <Row name="Clip length" hint={`Uses about ${bytes(buffer)} of disk while it runs.`}><Slider label="Clip length" min={15} max={900} step={15} value={s.replaySecs} set={(v) => update({ replaySecs: v })} show={clock} /></Row>
+        <Row name="Clip length" hint={`A new clip starts where the last one ended, so nothing is saved twice. Uses about ${bytes(buffer)} of disk.`}><Slider label="Clip length" min={15} max={900} step={15} value={s.replaySecs} set={(v) => update({ replaySecs: v })} show={clock} /></Row>
       </Group>
 
       <Group title="Hotkeys">

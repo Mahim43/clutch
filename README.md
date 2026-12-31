@@ -41,3 +41,6 @@ Made by Mahim.
 Set the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, rewrite
 `RELEASE_NOTES.md`, then push to `main`. `.github/workflows/release.yml` builds the installer and publishes
 the release whenever the version has none yet.
+
+## License
+MIT, see [LICENSE](LICENSE). The bundled FFmpeg is a separate program under the GPLv3.

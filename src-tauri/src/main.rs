@@ -268,7 +268,11 @@ fn hotkey(h: &AppHandle, id: &str) {
         }
     };
     if let Err(e) = r {
-        toast(h, "error", "Clip not saved", &e);
+        if e == clutch_engine::engine::ALREADY_CLIPPED {
+            toast(h, "info", "Already clipped", &e);
+        } else {
+            toast(h, "error", if id == "clip" { "Clip not saved" } else { "Recording not started" }, &e);
+        }
     }
 }
 
