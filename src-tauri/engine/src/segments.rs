@@ -29,9 +29,16 @@ impl Gen {
     pub fn path(&self, n: u32) -> PathBuf {
         self.dir.join(format!("{n:06}.ts"))
     }
+    pub fn audio(&self, n: u32) -> PathBuf {
+        audio_path(&self.dir, n)
+    }
     pub fn start_of(&self, n: u32) -> u64 {
         self.epoch_ms + n as u64 * SEG_MS
     }
+}
+
+pub fn audio_path(dir: &Path, n: u32) -> PathBuf {
+    dir.join(format!("a{n:06}.ts"))
 }
 
 pub fn create(buffer: &Path, epoch_ms: u64, format: &Format) -> std::io::Result<PathBuf> {
@@ -95,6 +102,7 @@ pub fn prune(gens: &[Gen], keep_from: u64, live: Option<u64>) {
         let mut left = g.segs.len();
         for &n in &g.segs {
             if g.start_of(n) + SEG_MS <= keep_from && std::fs::remove_file(g.path(n)).is_ok() {
+                let _ = std::fs::remove_file(g.audio(n));
                 left -= 1;
             }
         }

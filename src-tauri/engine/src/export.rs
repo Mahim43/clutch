@@ -32,9 +32,35 @@ fn feed(g: &Gen, mut to: impl Write, done: &mut dyn FnMut(u64)) -> std::io::Resu
 }
 
 fn remux(ffmpeg: &Path, g: &Gen, extra: &[&str], out: &Path, done: &mut dyn FnMut(u64)) -> Result<(), String> {
+    // Sound is small, so its pieces are joined on disk. The video goes through stdin.
+    let sound = out.with_extension("sound");
+    let has_sound = join_audio(g, &sound).map_err(|e| format!("could not write the sound: {e}"))?;
+    let result = remux_with(ffmpeg, g, has_sound.then_some(sound.as_path()), extra, out, done);
+    let _ = std::fs::remove_file(sound);
+    result
+}
+
+fn join_audio(g: &Gen, to: &Path) -> std::io::Result<bool> {
+    let mut out = std::fs::File::create(to)?;
+    let mut any = 0;
+    for &n in &g.segs {
+        if let Ok(mut f) = std::fs::File::open(g.audio(n)) {
+            any += std::io::copy(&mut f, &mut out)?;
+        }
+    }
+    Ok(any > 0)
+}
+
+fn remux_with(ffmpeg: &Path, g: &Gen, sound: Option<&Path>, extra: &[&str], out: &Path, done: &mut dyn FnMut(u64)) -> Result<(), String> {
     let mut c = ff::command(ffmpeg);
-    c.args(["-hide_banner", "-v", "error", "-probesize", "20M", "-analyzeduration", "3M", "-f", "mpegts", "-i", "pipe:0"]);
-    c.args(["-map", "0", "-c", "copy"]).args(extra).arg("-y").arg(out).stdin(Stdio::piped());
+    // Both carry times on one clock, and -copyts keeps them that way.
+    c.args(["-hide_banner", "-v", "error", "-copyts", "-probesize", "20M", "-analyzeduration", "3M", "-f", "mpegts", "-i", "pipe:0"]);
+    if let Some(s) = sound {
+        c.args(["-f", "mpegts", "-i"]).arg(s).args(["-map", "0:v", "-map", "1:a"]);
+    } else {
+        c.args(["-map", "0:v"]);
+    }
+    c.args(["-avoid_negative_ts", "make_zero", "-c", "copy"]).args(extra).arg("-y").arg(out).stdin(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("could not start ffmpeg: {e}"))?;
     let mut err = child.stderr.take().unwrap();
     let log = std::thread::spawn(move || {

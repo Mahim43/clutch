@@ -13,7 +13,7 @@ export const mockSrc = (p: string) => {
 };
 
 let settings: Settings = {
-  replayOn: true, replaySecs: 120, monitor: "", height: 0, fps: 60, bitrateMbps: 40, codec: "h264", encoder: "auto", capture: "auto", cursor: true,
+  version: 2, replayOn: !location.search.includes("fresh"), replaySecs: 120, monitor: "", height: 0, fps: 60, bitrateMbps: 40, codec: "h264", encoder: "auto", capture: "auto", cursor: true,
   systemOn: true, systemVolume: 100, micOn: true, micVolume: 80, micDevice: "", separateTracks: false, audioKbps: 192,
   outputDir: "C:\\Users\\you\\Videos\\Clutch", bufferDir: "C:\\Users\\you\\AppData\\Local\\fun.clutch.app\\buffer", clipsLimitGb: 0,
   hotkeyClip: "Alt+F8", hotkeyRecord: "Alt+F7", hotkeyReplay: "", notify: true, startWithWindows: false, closeToTray: true,
@@ -39,13 +39,20 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
       const lv = Math.abs(Math.sin(t / 900) * Math.sin(t / 370)) * (Math.sin(t / 5000) > -0.6 ? 0.8 : 0.05);
       return {
         replayOn: settings.replayOn, capturing: settings.replayOn || !!since, bufferedSecs: Math.min(settings.replaySecs, (t - born) / 1000), bufferBytes: 5.4e8,
-        recordingSince: since, encoder: "nvenc", method: "wgc", width: 2560, height: 1440, fps: settings.fps, saving: 0, saveProgress: 0,
+        recordingSince: since, encoder: "nvenc", method: "wgc", width: 2560, height: 1440, fps: settings.fps, realFps: location.search.includes("slow") ? 22 : settings.fps, saving: 0, saveProgress: 0,
         systemLevel: settings.systemOn ? lv : 0, micLevel: settings.micOn ? lv * 0.4 : 0, audioProblem: null, problem: new URLSearchParams(location.search).get("problem"),
         pendingSettings: false, encoders: ["nvenc", "x264"], probed: true, hotkeyErrors: [],
       } satisfies Status;
     }
     case "settings": return settings;
     case "save_settings": return (settings = a.settings);
+    case "version": return "0.1.2";
+    case "report": return "report";
+    case "update_found": case "update_check":
+      return location.search.includes("update") ? { version: "0.1.3", size: 31e6, notes: "**New**\n- Trim clips inside the app\n\n**Fixed**\n- The library loads faster" } : null;
+    case "update_install":
+      for (let p = 0; p <= 100; p += 4) { await new Promise((r) => setTimeout(r, 60)); emit("update-progress", p); }
+      return new Promise(() => {});
     case "monitors": return [{ id: "\\\\.\\DISPLAY1", width: 2560, height: 1440, hz: 165, primary: true }, { id: "\\\\.\\DISPLAY2", width: 1920, height: 1080, hz: 60, primary: false }];
     case "mics": return [{ id: "a", name: "Headset Microphone (USB Audio)" }];
     case "save_clip": {

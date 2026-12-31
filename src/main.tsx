@@ -4,7 +4,9 @@ import { call, clock, on, type EngineEvent, type Item, type Settings, type Statu
 import { Home, recordLevels } from "./Home";
 import { Library, Player } from "./Library";
 import { SettingsPage } from "./SettingsPage";
+import { UpdateDialog } from "./Updates";
 import { Icon } from "./ui";
+import logo from "./logo.png";
 import "./style.css";
 
 type Page = "home" | "library" | "settings";
@@ -66,7 +68,7 @@ function App() {
     <div className="flex h-full">
       <nav className="flex w-48 shrink-0 flex-col gap-1 border-r border-line p-4">
         <div className="mb-4 flex items-center gap-2.5 px-2 pt-1 text-lg font-bold">
-          <span className="flex h-5 items-center gap-[3px]" aria-hidden="true">{[8, 14, 20, 12].map((h, i) => <span key={i} className={`w-[4px] rounded-full ${i < 2 ? "bg-dim" : "bg-replay"}`} style={{ height: h }} />)}</span>
+          <img src={logo} alt="" className="h-7 w-7" />
           Clutch
         </div>
         {nav.map(([k, t]) => (
@@ -88,6 +90,7 @@ function App() {
         {page === "settings" && <SettingsPage s={s} st={st} update={update} fail={fail} />}
       </main>
       {current && <Player key={current.path} item={current} close={() => setPlaying(undefined)} fail={fail} reload={loadLibrary} />}
+      <UpdateDialog recording={rec} />
       {note && <div key={note.id} role={note.bad ? "alert" : "status"} className={`rise fixed bottom-6 left-1/2 z-10 max-w-lg -translate-x-1/2 rounded-xl px-5 py-3 shadow-xl ${note.bad ? "bg-rec text-[#2b0507]" : "bg-ink text-base font-medium"} text-[14px]`} style={{ color: note.bad ? undefined : "#17151d" }}>{note.text}</div>}
     </div>
   );

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { bytes, call, clock, type Monitor, type Settings, type Status } from "./api";
+import { UpdateRow } from "./Updates";
 import { Button, Select, Slider, Switch } from "./ui";
 
-const Row = ({ name, hint, children }: { name: string; hint?: ReactNode; children: ReactNode }) => (
+export const Row = ({ name, hint, children }: { name: string; hint?: ReactNode; children: ReactNode }) => (
   <div className="flex min-h-14 items-center justify-between gap-6 border-t border-line py-3 first:border-0">
     <div className="min-w-0"><div>{name}</div>{hint && <div className="mt-0.5 max-w-md text-[13px] text-dim">{hint}</div>}</div>
     <div className="shrink-0">{children}</div>
@@ -50,6 +51,7 @@ function Hotkey({ value, set, label, taken, failed }: { value: string; set: (v: 
 
 export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status; update: (p: Partial<Settings>) => void; fail: (e: unknown) => void }) {
   const [mons, setMons] = useState<Monitor[]>([]), [mics, setMics] = useState<{ id: string; name: string }[]>([]);
+  const [copied, setCopied] = useState(false);
   useEffect(() => { call<Monitor[]>("monitors").then(setMons, fail); call<typeof mics>("mics").then(setMics, fail); }, []);
   const mon = mons.find((m) => m.id === s.monitor) ?? mons[0];
   const heights = [2160, 1440, 1080, 720, 480].filter((h) => !mon || h < mon.height);
@@ -65,7 +67,7 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
 
       <Group title="Instant replay">
         <Row name="Keep replay running" hint="Holds the last moments all the time so you can clip them afterwards."><Switch label="Keep replay running" on={s.replayOn} set={(v) => update({ replayOn: v })} /></Row>
-        <Row name="Clip length" hint={`Uses about ${bytes(buffer)} of disk while it runs.`}><Slider label="Clip length" min={15} max={1800} step={15} value={s.replaySecs} set={(v) => update({ replaySecs: v })} show={clock} /></Row>
+        <Row name="Clip length" hint={`Uses about ${bytes(buffer)} of disk while it runs.`}><Slider label="Clip length" min={15} max={900} step={15} value={s.replaySecs} set={(v) => update({ replaySecs: v })} show={clock} /></Row>
       </Group>
 
       <Group title="Hotkeys">
@@ -77,8 +79,8 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
       <Group title="Video">
         <Row name="Screen"><Select label="Screen" value={mons.some((m) => m.id === s.monitor) ? s.monitor : ""} set={(v) => update({ monitor: v })} options={[["", "Main screen"], ...mons.map((m, i): [string, string] => [m.id, `Screen ${i + 1}: ${m.width} × ${m.height}, ${m.hz} Hz`])]} /></Row>
         <Row name="Resolution"><Select label="Resolution" value={heights.includes(s.height) ? s.height : 0} set={(v) => update({ height: +v })} options={[[0, mon ? `Same as screen (${mon.height}p)` : "Same as screen"], ...heights.map((h): [number, string] => [h, `${h}p`])]} /></Row>
-        <Row name="Frame rate"><Select label="Frame rate" value={s.fps} set={(v) => update({ fps: +v })} options={[30, 60, 90, 120, 144].map((f) => [f, `${f} fps`])} /></Row>
-        <Row name="Bitrate" hint={`A recording takes about ${bytes(perHour)} per hour.`}><Slider label="Bitrate" min={5} max={150} step={5} value={s.bitrateMbps} set={(v) => update({ bitrateMbps: v })} show={(v) => `${v} Mbps`} /></Row>
+        <Row name="Frame rate"><Select label="Frame rate" value={s.fps} set={(v) => update({ fps: +v })} options={[30, 60].map((f) => [f, `${f} fps`])} /></Row>
+        <Row name="Bitrate" hint={`A recording takes about ${bytes(perHour)} per hour.`}><Slider label="Bitrate" min={15} max={150} step={5} value={s.bitrateMbps} set={(v) => update({ bitrateMbps: v })} show={(v) => `${v} Mbps`} /></Row>
         <Row name="Format" hint="H.264 plays everywhere. HEVC looks better at the same size but needs a newer player."><Select label="Format" value={s.codec} set={(v) => update({ codec: v })} options={[["h264", "H.264"], ["hevc", "HEVC (H.265)"]]} /></Row>
         <Row name="Encoder" hint="If clips ever come out broken, switch to CPU. It avoids the graphics driver but costs game performance.">
           <Select label="Encoder" value={s.encoder} set={(v) => update({ encoder: v })} options={enc.filter(([k]) => k === "auto" || k === s.encoder || !st.probed || st.encoders.includes(k))} />
@@ -106,6 +108,10 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
       </Group>
 
       <Group title="App">
+        <UpdateRow fail={fail} />
+        <Row name="Report a problem" hint="Copies technical details about the capture, without file names or folders, so you can paste them in a message.">
+          <Button onClick={() => call<string>("report").then((t) => navigator.clipboard.writeText(t)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, fail)}>{copied ? "Copied" : "Copy report"}</Button>
+        </Row>
         <Row name="Show a note when something is saved" hint="Appears in the corner of the screen and is left out of the recording."><Switch label="Show a note when something is saved" on={s.notify} set={(v) => update({ notify: v })} /></Row>
         <Row name="Start with Windows"><Switch label="Start with Windows" on={s.startWithWindows} set={(v) => update({ startWithWindows: v })} /></Row>
         <Row name="Keep running when the window is closed" hint="Clutch stays next to the clock so replay and hotkeys keep working."><Switch label="Keep running when the window is closed" on={s.closeToTray} set={(v) => update({ closeToTray: v })} /></Row>

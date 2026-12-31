@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod library;
+mod update;
 
 use clutch_engine::{
     config::{write_atomic, Settings},
@@ -25,6 +26,7 @@ struct App {
     library: Arc<library::Library>,
     config: PathBuf,
     hotkey_errors: Mutex<Vec<String>>,
+    update: Mutex<Option<update::Update>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -148,6 +150,69 @@ fn open_output(app: State<App>) -> Res<()> {
     let d = app.engine.settings().output_dir;
     let _ = std::fs::create_dir_all(&d);
     sys::open(&d)
+}
+
+#[tauri::command]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command(async)]
+fn report(app: State<App>) -> String {
+    format!("Clutch {}\n{}", version(), app.engine.report())
+}
+
+/// The update found earlier, without asking GitHub again.
+#[tauri::command]
+fn update_found(app: State<App>) -> Option<update::Update> {
+    app.update.lock().unwrap().clone()
+}
+
+#[tauri::command(async)]
+fn update_check(app: State<App>) -> Res<Option<update::Update>> {
+    let u = update::check(version())?;
+    *app.update.lock().unwrap() = u.clone();
+    Ok(u)
+}
+
+/// Download, finish any recording, then hand over to the installer.
+#[tauri::command(async)]
+fn update_install(handle: AppHandle, app: State<App>) -> Res<()> {
+    let u = app.update.lock().unwrap().clone().ok_or("There is no update to install")?;
+    let setup = update::download(&u, &std::env::temp_dir().join("clutch-update"), |p| {
+        let _ = handle.emit("update-progress", p);
+    })?;
+    app.engine.shutdown();
+    if update::install(&setup).is_err() {
+        // The engine is already stopped, so start over rather than sit there dead.
+        handle.restart();
+    }
+    handle.exit(0);
+    Ok(())
+}
+
+/// Look for updates at startup and a few times a day after that.
+fn watch_updates(h: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        let mut told = String::new();
+        loop {
+            let app = h.state::<App>();
+            // No internet, or no release: say nothing and try again later.
+            if let Ok(Some(u)) = update::check(version()) {
+                let new = u.version != told;
+                told = u.version.clone();
+                *app.update.lock().unwrap() = Some(u.clone());
+                if new {
+                    let _ = h.emit("update", &u);
+                    if h.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true)) {
+                        toast(&h, "info", &format!("Clutch {} is ready", u.version), "Open Clutch to update");
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(6 * 3600));
+        }
+    });
 }
 
 fn register_hotkeys(handle: &AppHandle) {
@@ -304,7 +369,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         on_event(&h2, ev)
     }));
-    app.manage(App { engine, library, config, hotkey_errors: Mutex::default() });
+    app.manage(App { engine, library, config, hotkey_errors: Mutex::default(), update: Mutex::default() });
 
     let hidden = std::env::args().any(|a| a == "--hidden");
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -333,6 +398,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     _toast.set_ignore_cursor_events(true)?;
 
     register_hotkeys(&h);
+    watch_updates(h.clone());
 
     let h3 = h.clone();
     main.on_window_event(move |ev| {
@@ -381,7 +447,8 @@ fn main() {
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             status, settings, save_settings, monitors, mics, pause_hotkeys, save_clip, toggle_recording, pick_folder,
-            library_list, library_rename, library_delete, library_favorite, library_open, open_output
+            library_list, library_rename, library_delete, library_favorite, library_open, open_output,
+            version, report, update_found, update_check, update_install
         ])
         .run(tauri::generate_context!())
         .expect("Clutch could not start");

@@ -32,11 +32,11 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let work = PathBuf::from(&a[2]);
     let mut s: Settings = std::env::var("CLUTCH_SETTINGS").ok().map(|j| serde_json::from_str(&j).unwrap())
-        .unwrap_or(Settings { replay_secs: 10, fps: 30, height: 360, bitrate_mbps: 4, ..Default::default() });
+        .unwrap_or(Settings { replay_secs: 10, fps: 30, height: 360, bitrate_mbps: 4, mic_on: false, ..Default::default() });
     s.buffer_dir = work.join("buffer");
     s.output_dir = work.join("out");
     let fake = std::env::var("REAL_AUDIO").is_err();
-    s.system_on = true;
+    (s.system_on, s.replay_on) = (true, true);
     println!("monitors {:?}\nmics {:?}", clutch_engine::sys::monitors(), clutch_engine::sys::mics());
     let e = Engine::start(s, a[1].clone().into(), Arc::new(|ev| println!("EVENT {ev:?}")));
     std::thread::spawn(flash);
@@ -61,7 +61,7 @@ fn main() {
             w => std::thread::sleep(Duration::from_secs(w[1..].parse().unwrap())),
         }
         let s = e.status();
-        println!("[{step}] cap={} buf={}s rec={:?} {}/{} {}x{} lvl={:.2} problem={:?} audio={:?}", s.capturing, s.buffered_secs, s.recording_since, s.encoder, s.method, s.width, s.height, s.system_level, s.problem, s.audio_problem);
+        println!("[{step}] cap={} buf={}s rec={:?} {}/{} {}x{} fps={:?} lvl={:.2} problem={:?} audio={:?}", s.capturing, s.buffered_secs, s.recording_since, s.encoder, s.method, s.width, s.height, s.real_fps, s.system_level, s.problem, s.audio_problem);
     }
     e.shutdown();
     println!("done, encoders {:?}", e.status().encoders);

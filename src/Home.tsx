@@ -8,10 +8,10 @@ const history: { t: number; sys: number; mic: number }[] = [];
 export function recordLevels(s: Status) {
   const t = Date.now();
   history.push({ t, sys: s.systemLevel, mic: s.micLevel });
-  while (history.length && history[0].t < t - 1_860_000) history.shift();
+  while (history.length && history[0].t < t - 1_020_000) history.shift();
 }
 
-const PRESETS = [15, 30, 60, 120, 300, 600];
+const PRESETS = [30, 60, 120, 300, 600, 900];
 
 /** The last few minutes as a strip of tape: right edge is now, the lit part is
  *  what the clip button would save. */
@@ -140,6 +140,11 @@ export function Home({ st, s, items, update, clip, record, flash, open, go }: {
       {st.capturing && (
         <p className="-mt-1 px-1 text-dim num">
           {st.width} × {st.height} at {st.fps} fps, {s.bitrateMbps} Mbps, {names[st.encoder] ?? st.encoder}. Buffer: {bytes(st.bufferBytes)}
+        </p>
+      )}
+      {st.capturing && st.realFps !== null && st.realFps < st.fps * 0.85 && (
+        <p role="status" className="-mt-3 px-1 text-replay num">
+          Only {Math.round(st.realFps)} of {st.fps} fps are reaching the file. {st.method === "gdi" ? "Fast screen capture did not start on this PC." : "The PC may be too busy to keep up."} Settings has a "Copy report" button that helps find out why.
         </p>
       )}
 

@@ -93,6 +93,8 @@ fn encoder_args(enc: &str, codec: &str, mbps: u32, fps: u32) -> Vec<String> {
     a
 }
 
+/// Video only. Sound has its own process: ffmpeg holds back any source that runs
+/// ahead of the slowest one, so sharing a process with live audio costs frames.
 /// `epoch_us` is the wall-clock moment of audio sample 0. The first video frame
 /// is stamped with its distance from that moment, which keeps both in sync no
 /// matter how long the capture takes to start.
@@ -101,14 +103,12 @@ pub fn capture_args(s: &Settings, m: &Monitor, p: &Plan, epoch_us: u64, dir: &Pa
     let (w, h, fps) = (f.width, f.height, s.fps);
     let cursor = s.cursor as u8;
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "warning".into(), "-nostats".into()];
+    a.extend(["-progress", "pipe:1", "-stats_period", "1"].map(String::from));
     let mut add = |x: &[&str]| a.extend(x.iter().map(|s| s.to_string()));
 
     if p.cap != Cap::Gdi {
         add(&["-init_hw_device", &format!("d3d11va=gfx:{}", m.adapter), "-filter_hw_device", "gfx"]);
     }
-    let ch = f.tracks * 2;
-    add(&["-thread_queue_size", "1024", "-probesize", "32", "-analyzeduration", "0"]);
-    add(&["-f", "f32le", "-ar", "48000", "-ac", &ch.to_string(), "-i", "pipe:0"]);
     if p.cap == Cap::Gdi {
         add(&["-thread_queue_size", "64", "-f", "gdigrab", "-framerate", &fps.to_string(), "-draw_mouse", &cursor.to_string()]);
         add(&["-offset_x", &m.x.to_string(), "-offset_y", &m.y.to_string()]);
@@ -130,7 +130,7 @@ pub fn capture_args(s: &Settings, m: &Monitor, p: &Plan, epoch_us: u64, dir: &Pa
             m.handle
         ),
         Cap::Dda => format!("ddagrab=output_idx={}:framerate={fps}:draw_mouse={cursor},{stamp}", m.output),
-        Cap::Gdi => format!("[1:v]{stamp}"),
+        Cap::Gdi => format!("[0:v]{stamp}"),
     };
     let scaled = (w, h) != (m.width, m.height);
     if p.gpu {
@@ -145,15 +145,7 @@ pub fn capture_args(s: &Settings, m: &Monitor, p: &Plan, epoch_us: u64, dir: &Pa
         g += &format!(",scale={w}:{h}:flags=bilinear:out_color_matrix=bt709:out_range=tv,format={pix}");
     }
     g += "[v]";
-    if f.tracks == 3 {
-        g += ";[0:a]asplit=3[x][y][z];[x]pan=stereo|c0=c0|c1=c1[a0];[y]pan=stereo|c0=c2|c1=c3[a1];[z]pan=stereo|c0=c4|c1=c5[a2]";
-    }
     add(&["-filter_complex", &g, "-map", "[v]"]);
-    if f.tracks == 3 {
-        add(&["-map", "[a0]", "-map", "[a1]", "-map", "[a2]"]);
-    } else {
-        add(&["-map", "0:a"]);
-    }
     add(&["-fps_mode", "cfr", "-r", &fps.to_string()]);
     if !p.gpu {
         add(&["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
@@ -161,9 +153,25 @@ pub fn capture_args(s: &Settings, m: &Monitor, p: &Plan, epoch_us: u64, dir: &Pa
     let enc = encoder_args(p.enc, &f.codec, s.bitrate_mbps, fps);
     add(&enc.iter().map(|s| s.as_str()).collect::<Vec<_>>());
     add(&["-force_key_frames", "expr:gte(t,n_forced)"]);
-    add(&["-c:a", "aac", "-b:a", &format!("{}k", s.audio_kbps), "-ac", "2"]);
     add(&["-f", "segment", "-segment_time", "1", "-segment_format", "mpegts", "-y"]);
     add(&[&dir.join("%06d.ts").to_string_lossy()]);
+    a
+}
+
+/// Sound from stdin into its own one-second segments, `a000000.ts` and so on.
+/// Sample 0 is the same moment as `epoch_us` in `capture_args`.
+pub fn audio_args(s: &Settings, tracks: u32, dir: &Path) -> Vec<String> {
+    let mut a: Vec<String> = vec![];
+    let mut add = |x: &[&str]| a.extend(x.iter().map(|s| s.to_string()));
+    add(&["-hide_banner", "-loglevel", "warning", "-nostats", "-probesize", "32", "-analyzeduration", "0"]);
+    add(&["-f", "f32le", "-ar", "48000", "-ac", &(tracks * 2).to_string(), "-i", "pipe:0"]);
+    if tracks == 3 {
+        add(&["-filter_complex", "[0:a]asplit=3[x][y][z];[x]pan=stereo|c0=c0|c1=c1[a0];[y]pan=stereo|c0=c2|c1=c3[a1];[z]pan=stereo|c0=c4|c1=c5[a2]"]);
+        add(&["-map", "[a0]", "-map", "[a1]", "-map", "[a2]"]);
+    }
+    add(&["-c:a", "aac", "-b:a", &format!("{}k", s.audio_kbps), "-ac", "2"]);
+    add(&["-f", "segment", "-segment_time", "1", "-segment_format", "mpegts", "-y"]);
+    add(&[&dir.join("a%06d.ts").to_string_lossy()]);
     a
 }
 

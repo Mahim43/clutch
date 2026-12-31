@@ -61,11 +61,11 @@ export function Slider({ value, set, min, max, step = 1, label, show }: { value:
   );
 }
 
-export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Dialog({ title, close, locked, children }: { title: string; close: () => void; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  useEffect(() => { ref.current?.showModal(); ref.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
   return (
-    <dialog ref={ref} aria-label={title} onClose={close} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl bg-panel p-0 text-ink backdrop:bg-black/65">
+    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => locked && e.preventDefault()} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl bg-panel p-0 text-ink backdrop:bg-black/65">
       {children}
     </dialog>
   );

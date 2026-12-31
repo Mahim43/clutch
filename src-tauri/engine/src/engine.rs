@@ -7,7 +7,7 @@ use crate::segments::{self, Format, Gen, SEG_MS};
 use crate::sys::{self, AudioControl, Monitor};
 use crate::export;
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -46,6 +46,8 @@ pub struct Status {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Frames per second that really arrive, once known.
+    pub real_fps: Option<f32>,
     pub saving: u32,
     pub save_progress: f32,
     pub system_level: f32,
@@ -67,6 +69,7 @@ struct RecordingNote {
 
 struct Live {
     child: Child,
+    sound: Child,
     epoch_ms: u64,
     dir: PathBuf,
     plan: Plan,
@@ -75,6 +78,8 @@ struct Live {
     settings: Settings,
     stop_audio: Arc<AtomicBool>,
     log: Arc<Mutex<Vec<String>>>,
+    real_fps: Arc<Mutex<Option<f32>>>,
+    /// Newest second that has both picture and sound. Those before it are complete.
     last_seg: u32,
     last_new: Instant,
 }
@@ -107,6 +112,8 @@ struct State {
     quitting: bool,
     crash_note: Option<RecordingNote>,
     buffer: (u32, u64),
+    /// How the last few capture processes ended, for the report.
+    ends: Vec<String>,
 }
 
 pub type Sink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -211,6 +218,7 @@ impl Engine {
             width: l.map_or(0, |l| l.format.width),
             height: l.map_or(0, |l| l.format.height),
             fps: l.map_or(0, |l| l.format.fps),
+            real_fps: l.and_then(|l| *l.real_fps.lock().unwrap()),
             saving: st.holds.len() as u32,
             save_progress: st.save_progress,
             system_level: self.mixer.system.take_peak(),
@@ -224,6 +232,21 @@ impl Engine {
             encoders: st.encoders.clone(),
             probed: st.probed,
         }
+    }
+
+    /// Plain text for a bug report. Holds no paths, file names or device names.
+    pub fn report(&self) -> String {
+        let s = self.status();
+        let st = self.st.lock().unwrap();
+        let c = &st.settings;
+        let mons: Vec<String> = sys::monitors().iter().map(|m| format!("{}x{}@{} adapter {} output {}", m.width, m.height, m.hz, m.adapter, m.output)).collect();
+        let hide = c.buffer_dir.to_string_lossy().into_owned();
+        format!(
+            "windows 11: {}\nscreens: {}\nencoders: {:?}\nset: {} {}p {} fps {} Mbps, encoder {}, capture {}\nnow: capturing {} with {}/{} at {}x{}, real fps {:?}\nproblem: {:?} / {:?}\n\n{}",
+            sys::is_win11(), mons.join("; "), s.encoders, c.codec, c.height, c.fps, c.bitrate_mbps, c.encoder, c.capture,
+            s.capturing, s.encoder, s.method, s.width, s.height, s.real_fps, s.problem, s.audio_problem,
+            st.ends.join("\n\n").replace(&hide, "<buffer>").replace(&hide.replace('\\', "/"), "<buffer>"),
+        )
     }
 
     // ---- capture process ----
@@ -270,12 +293,13 @@ impl Engine {
 
         let mut ended = None;
         if let Some(l) = st.live.as_mut() {
-            if let Ok(Some(code)) = l.child.try_wait() {
+            let gone = [&mut l.child, &mut l.sound].into_iter().find_map(|c| c.try_wait().ok().flatten());
+            if let Some(code) = gone {
                 let log = l.log.lock().unwrap();
                 ended = Some(log.last().cloned().unwrap_or_else(|| format!("capture stopped ({code})")));
             } else {
                 let mut newest = l.last_seg;
-                while l.dir.join(format!("{:06}.ts", newest + 1)).exists() {
+                while l.dir.join(format!("{:06}.ts", newest + 1)).exists() && segments::audio_path(&l.dir, newest + 1).exists() {
                     newest += 1;
                 }
                 if newest > l.last_seg {
@@ -372,31 +396,33 @@ impl Engine {
             .map_err(|e| format!("Cannot write to the buffer folder: {e}"))?;
         let mut child = ff::command(&self.ffmpeg)
             .args(ff::capture_args(&s, &mon, &plan, epoch_us, &dir))
-            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Cannot start ffmpeg: {e}"))?;
         sys::tie_to_us(&child);
+        let mut sound = match ff::command(&self.ffmpeg).args(ff::audio_args(&s, format.tracks, &dir)).stdin(Stdio::piped()).spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Cannot start ffmpeg: {e}"));
+            }
+        };
+        sys::tie_to_us(&sound);
         if plan.enc != "x264" {
             sys::raise_priority(&child);
         }
 
         let log = Arc::new(Mutex::new(vec![]));
-        let (err, l2) = (child.stderr.take().unwrap(), log.clone());
-        std::thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                let mut l = l2.lock().unwrap();
-                l.push(line);
-                if l.len() > 60 {
-                    l.remove(0);
-                }
-            }
-        });
+        collect(child.stderr.take().unwrap(), log.clone());
+        collect(sound.stderr.take().unwrap(), log.clone());
+        let real_fps = Arc::new(Mutex::new(None));
+        measure(child.stdout.take().unwrap(), real_fps.clone());
         let stop_audio = Arc::new(AtomicBool::new(false));
-        let (m, stdin, stop, split) = (self.mixer.clone(), child.stdin.take().unwrap(), stop_audio.clone(), s.separate_tracks);
+        let (m, stdin, stop, split) = (self.mixer.clone(), sound.stdin.take().unwrap(), stop_audio.clone(), s.separate_tracks);
         std::thread::spawn(move || audio::pump(m, start, split, stdin, stop));
         st.retry_at = None;
         st.live = Some(Live {
-            child, epoch_ms, dir, plan, format, stop_audio, log,
+            child, sound, real_fps, epoch_ms, dir, plan, format, stop_audio, log,
             monitor: mon,
             settings: st.settings.clone(),
             last_seg: 0,
@@ -411,11 +437,15 @@ impl Engine {
             // Segments are complete on their own, so nothing is lost by this.
             let _ = l.child.kill();
             let _ = l.child.wait();
+            let _ = l.sound.kill();
+            let _ = l.sound.wait();
             let log = l.log.lock().unwrap();
-            if !log.is_empty() {
-                let text = format!("{:?} on {}\n{}\n", l.plan, l.monitor.id, log.join("\n"));
-                let _ = std::fs::write(st.settings.buffer_dir.join("last-capture.log"), text);
+            let fps = l.real_fps.lock().unwrap().map_or("unknown".into(), |f| format!("{f:.1}"));
+            st.ends.push(format!("{:?} on {}, {} s, real fps {fps}\n{}", l.plan, l.monitor.id, l.last_seg, log.join("\n")));
+            if st.ends.len() > 12 {
+                st.ends.remove(0);
             }
+            let _ = std::fs::write(st.settings.buffer_dir.join("last-capture.log"), st.ends.join("\n\n"));
         }
     }
 
@@ -492,7 +522,7 @@ impl Engine {
             let live = {
                 let mut st = e.st.lock().unwrap();
                 st.waiting -= 1;
-                st.live.as_ref().map(|l| l.epoch_ms)
+                st.live.as_ref().map(|l| (l.epoch_ms, l.last_seg))
             };
             e.write_files(what, &buffer, from, to, &dir, &name, live);
             let mut st = e.st.lock().unwrap();
@@ -514,10 +544,10 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn write_files(&self, what: What, buffer: &Path, from: u64, to: u64, dir: &Path, name: &str, live: Option<u64>) {
+    fn write_files(&self, what: What, buffer: &Path, from: u64, to: u64, dir: &Path, name: &str, live: Option<(u64, u32)>) {
         let mut gens = segments::scan(buffer);
-        for g in gens.iter_mut().filter(|g| Some(g.epoch_ms) == live) {
-            g.segs.pop(); // still being written
+        if let Some((epoch, writing)) = live {
+            gens.iter_mut().filter(|g| g.epoch_ms == epoch).for_each(|g| g.segs.retain(|&n| n < writing));
         }
         let runs = segments::select(&gens, from, to);
         if runs.is_empty() {
@@ -575,6 +605,43 @@ impl Engine {
     }
 }
 
+fn collect(from: impl Read + Send + 'static, log: Arc<Mutex<Vec<String>>>) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(from).lines().map_while(Result::ok) {
+            let mut l = log.lock().unwrap();
+            l.push(line);
+            if l.len() > 40 {
+                l.remove(0);
+            }
+        }
+    });
+}
+
+/// Work out the real frame rate from ffmpeg's progress report: frames written
+/// minus the copies it made to fill gaps, over the last five seconds.
+fn measure(from: impl Read + Send + 'static, out: Arc<Mutex<Option<f32>>>) {
+    std::thread::spawn(move || {
+        let (mut frame, mut dup) = (0i64, 0i64);
+        let mut past: Vec<(Instant, i64)> = vec![];
+        for line in BufReader::new(from).lines().map_while(Result::ok) {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            match k {
+                "frame" => frame = v.trim().parse().unwrap_or(frame),
+                "dup_frames" => dup = v.trim().parse().unwrap_or(dup),
+                "progress" => {
+                    past.push((Instant::now(), frame - dup));
+                    if past.len() > 6 {
+                        past.remove(0);
+                        let (a, b) = (past[0], past[5]);
+                        *out.lock().unwrap() = Some((b.1 - a.1) as f32 / (b.0 - a.0).as_secs_f32().max(0.1));
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
 /// Move footage out of reach of the pruning. Costs no disk space.
 fn set_aside(buffer: &Path, name: &str, run: &[Gen]) -> Option<PathBuf> {
     let d = buffer.join(format!("unsaved {name}"));
@@ -582,6 +649,7 @@ fn set_aside(buffer: &Path, name: &str, run: &[Gen]) -> Option<PathBuf> {
     for g in run {
         for &n in &g.segs {
             std::fs::rename(g.path(n), d.join(format!("{}-{n:06}.ts", g.epoch_ms))).ok()?;
+            let _ = std::fs::rename(g.audio(n), d.join(format!("{}-{n:06}-sound.ts", g.epoch_ms)));
         }
     }
     Some(d)

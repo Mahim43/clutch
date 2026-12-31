@@ -87,7 +87,21 @@ mod win {
 
     pub fn raise_priority(child: &Child) {
         unsafe {
-            let _ = SetPriorityClass(HANDLE(child.as_raw_handle()), ABOVE_NORMAL_PRIORITY_CLASS);
+            let h = HANDLE(child.as_raw_handle());
+            let _ = SetPriorityClass(h, ABOVE_NORMAL_PRIORITY_CLASS);
+            // A game can fill the graphics card and starve the capture. Ask Windows
+            // to serve us first, as other recorders do. Refusal is fine.
+            use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+            if let Ok(gdi) = LoadLibraryW(windows::core::w!("gdi32.dll")) {
+                if let Some(f) = GetProcAddress(gdi, windows::core::s!("D3DKMTSetProcessSchedulingPriorityClass")) {
+                    let set: unsafe extern "system" fn(HANDLE, i32) -> i32 = std::mem::transmute(f);
+                    const HIGH: i32 = 4;
+                    const ABOVE_NORMAL: i32 = 3;
+                    if set(h, HIGH) < 0 {
+                        set(h, ABOVE_NORMAL);
+                    }
+                }
+            }
         }
     }
 

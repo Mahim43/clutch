@@ -11,6 +11,10 @@ Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind
   If that fails, the raw footage is kept instead.
 - Capture and encoder combinations are tried in order until one works (`engine/src/ff.rs`, `plans`).
 - Audio comes from WASAPI and is placed on a wall-clock timeline (`engine/src/audio.rs`).
+- Picture and sound are written by two separate ffmpeg processes. In one process, ffmpeg pauses the
+  screen capture whenever the sound is over 100 ms behind, which loses frames. They are joined on export.
+- Updates come from the latest GitHub release (`src/update.rs`). The installer must match the SHA-256
+  checksum that GitHub lists. This only works while the releases are public.
 - If capture fails, look at `last-capture.log` in the buffer folder.
 
 ## Build
@@ -23,6 +27,7 @@ Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind
 
 ## Test
     cargo test -p clutch-engine          # in src-tauri
+    cargo test --bin clutch              # library and updates, on Windows or Wine
     npm run dev                          # the window with made-up data at localhost:1420
     engine/examples/scenario.rs          # end-to-end run, works under Wine
 

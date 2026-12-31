@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Raised when saved settings need a one-time change, see `load`.
+    #[serde(default)]
+    pub version: u32,
     pub replay_on: bool,
     pub replay_secs: u32,
     /// DXGI device name such as `\\.\DISPLAY1`, or empty for the primary monitor.
@@ -40,7 +43,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            replay_on: true,
+            version: 2,
+            replay_on: false,
             replay_secs: 120,
             monitor: String::new(),
             height: 0,
@@ -52,7 +56,7 @@ impl Default for Settings {
             cursor: true,
             system_on: true,
             system_volume: 100,
-            mic_on: false,
+            mic_on: true,
             mic_volume: 100,
             mic_device: String::new(),
             separate_tracks: false,
@@ -73,9 +77,9 @@ impl Default for Settings {
 impl Settings {
     /// Pull hand-edited or stale values back into the range the engine supports.
     pub fn sanitize(&mut self) {
-        self.replay_secs = self.replay_secs.clamp(10, 1800);
-        self.fps = self.fps.clamp(15, 240);
-        self.bitrate_mbps = self.bitrate_mbps.clamp(2, 200);
+        self.replay_secs = self.replay_secs.clamp(10, 900);
+        self.fps = if self.fps < 45 { 30 } else { 60 };
+        self.bitrate_mbps = self.bitrate_mbps.clamp(15, 150);
         self.audio_kbps = self.audio_kbps.clamp(64, 320);
         self.system_volume = self.system_volume.min(200);
         self.mic_volume = self.mic_volume.min(200);
@@ -107,6 +111,10 @@ impl Settings {
 
     pub fn load(path: &Path) -> Option<Settings> {
         let mut s: Settings = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        if s.version < 2 {
+            // Up to 0.1.1 replay was on, and the microphone off, without being asked for.
+            (s.version, s.replay_on, s.mic_on) = (2, false, true);
+        }
         s.sanitize();
         Some(s)
     }
@@ -124,4 +132,29 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_move_to_the_new_defaults_once() {
+        let p = std::env::temp_dir().join(format!("clutch-cfg-{}.json", std::process::id()));
+        std::fs::write(&p, r#"{"replayOn":true,"micOn":false,"replaySecs":1800,"fps":144,"bitrateMbps":5}"#).unwrap();
+        let mut s = Settings::load(&p).unwrap();
+        assert_eq!((s.replay_on, s.mic_on, s.system_on), (false, true, true));
+        assert_eq!((s.replay_secs, s.fps, s.bitrate_mbps), (900, 60, 15));
+        // A later choice is kept.
+        s.replay_on = true;
+        s.save(&p).unwrap();
+        assert!(Settings::load(&p).unwrap().replay_on);
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn only_sound_is_on_by_default() {
+        let s = Settings::default();
+        assert_eq!((s.replay_on, s.system_on, s.mic_on, s.separate_tracks, s.start_with_windows), (false, true, true, false, false));
+    }
 }

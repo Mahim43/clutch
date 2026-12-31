@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { mockInvoke, mockListen, mockSrc } from "./mock";
 
 export interface Settings {
-  replayOn: boolean; replaySecs: number; monitor: string; height: number; fps: number; bitrateMbps: number;
+  version: number; replayOn: boolean; replaySecs: number; monitor: string; height: number; fps: number; bitrateMbps: number;
   codec: string; encoder: string; capture: string; cursor: boolean;
   systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string;
   separateTracks: boolean; audioKbps: number; outputDir: string; bufferDir: string; clipsLimitGb: number;
@@ -12,7 +12,7 @@ export interface Settings {
 }
 export interface Status {
   replayOn: boolean; capturing: boolean; bufferedSecs: number; bufferBytes: number; recordingSince: number | null;
-  encoder: string; method: string; width: number; height: number; fps: number; saving: number; saveProgress: number;
+  encoder: string; method: string; width: number; height: number; fps: number; realFps: number | null; saving: number; saveProgress: number;
   systemLevel: number; micLevel: number; audioProblem: string | null; problem: string | null;
   pendingSettings: boolean; encoders: string[]; probed: boolean; hotkeyErrors: string[];
 }
@@ -21,6 +21,7 @@ export interface Item {
   meta: { secs: number; width: number; height: number; thumb: string | null } | null;
 }
 export interface Monitor { id: string; width: number; height: number; hz: number; primary: boolean }
+export interface Update { version: string; notes: string; size: number }
 export type EngineEvent =
   | { kind: "saving"; what: "clip" | "recording" }
   | { kind: "saved"; what: "clip" | "recording"; path: string; secs: number }
