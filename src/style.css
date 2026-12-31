@@ -1,21 +1,29 @@
 @import "tailwindcss";
-@import "@fontsource-variable/instrument-sans";
+@import "@fontsource-variable/ibm-plex-sans";
 
 @theme {
-  --font-sans: "Instrument Sans Variable", "Segoe UI", sans-serif;
-  --color-deep: #17151d;
-  --color-panel: #211e29;
-  --color-raised: #2d2937;
-  --color-line: #3a3546;
-  --color-ink: #efebf5;
-  --color-dim: #a79fb5;
-  --color-replay: #ffc24b;
-  --color-rec: #ff5a5f;
-  --color-good: #7fd8a6;
+  --font-sans: "IBM Plex Sans Variable", "Segoe UI", sans-serif;
+  --color-deep: #0f0f10;
+  --color-page: #141415;
+  --color-panel: #19191b;
+  --color-raised: #232325;
+  --color-over: #2d2d30;
+  --color-line: rgb(237 237 237 / 0.09);
+  --color-track: #38383c;
+  --color-ink: #ededed;
+  --color-dim: #a1a1a6;
+  --color-mute: #87878d;
+  --color-replay: #ffa60a;
+  --color-rec: #d63b41;
+  --color-alarm: #ff8a8d;
+  --color-good: #4cc38a;
+  --radius-pic: 6px;
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html { color-scheme: dark; }
-body { @apply bg-deep text-ink font-sans text-[14px] select-none overflow-hidden; }
+body { @apply bg-page text-ink font-sans text-[14px] select-none overflow-hidden; }
 #root { height: 100vh; }
 /* Nothing but text fields can be marked, so nothing ever turns blue. */
 *:not(input) { user-select: none; -webkit-user-drag: none; }
@@ -27,34 +35,54 @@ button:disabled { cursor: default; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 .film::-webkit-scrollbar { width: 6px; height: 6px; }
 .film::-webkit-scrollbar-thumb { border: 0; }
-::-webkit-scrollbar-thumb { background: var(--color-line); border-radius: 5px; border: 2px solid var(--color-deep); }
+::-webkit-scrollbar-thumb { background: var(--color-track); border-radius: 5px; border: 2px solid var(--color-page); }
 
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes pulse-dot { 50% { opacity: 0.35; } }
-.rise { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.rise { animation: rise 0.3s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 @keyframes slide { from { transform: translateX(-100%); } }
-.slide { animation: slide 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.slide { animation: slide 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
 @keyframes shade { from { opacity: 0; } }
 .shade { animation: shade 0.2s; }
 @keyframes drop { from { opacity: 0; transform: scaleY(0.92); } }
-.drop { animation: drop 0.14s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.drop { animation: drop 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .live-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
 
 input[type="range"] { appearance: none; height: 20px; background: none; cursor: pointer; }
 input[type="range"]::-webkit-slider-runnable-track {
-  height: 6px; border-radius: 3px;
-  background: linear-gradient(to right, var(--color-replay) var(--fill, 50%), var(--color-line) var(--fill, 50%));
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--color-replay) var(--fill, 50%), var(--color-track) var(--fill, 50%));
 }
 input[type="range"]::-webkit-slider-thumb {
-  appearance: none; width: 16px; height: 16px; margin-top: -5px; border-radius: 50%;
-  background: var(--color-ink); transition: transform 0.12s;
+  appearance: none; width: 10px; height: 18px; margin-top: -7px; border-radius: 3px;
+  background: var(--color-ink);
 }
-input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.2); }
 
-.timeline::-webkit-slider-runnable-track { height: 5px; background: linear-gradient(to right, var(--color-replay) var(--fill, 0%), rgb(255 255 255 / 0.28) var(--fill, 0%)); }
-.timeline::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -4.5px; background: #fff; }
+.timeline::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, var(--color-replay) var(--fill, 0%), rgb(255 255 255 / 0.28) var(--fill, 0%)); }
+.timeline::-webkit-slider-thumb { width: 8px; height: 16px; margin-top: -6px; background: #fff; }
 .timeline:focus-visible { outline: none; }
-.timeline:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(255 194 75 / 0.6); }
+.timeline:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(255 166 10 / 0.6); }
+
+/* The brackets of the icon. They frame what is picked or playing. */
+.brackets { --l: 14px; }
+.brackets::after {
+  --c: var(--color-replay); --w: 2px;
+  content: ""; position: absolute; inset: 6px; pointer-events: none;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0 / var(--l) var(--w), linear-gradient(var(--c) 0 0) 0 0 / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 0 / var(--l) var(--w), linear-gradient(var(--c) 0 0) 100% 0 / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 0 100% / var(--l) var(--w), linear-gradient(var(--c) 0 0) 0 100% / var(--w) var(--l),
+    linear-gradient(var(--c) 0 0) 100% 100% / var(--l) var(--w), linear-gradient(var(--c) 0 0) 100% 100% / var(--w) var(--l);
+  background-repeat: no-repeat;
+}
+
+/* A level meter in steps, like on a mixer. */
+.meter { height: 8px; background: repeating-linear-gradient(to right, var(--color-track) 0 3px, transparent 3px 5px); }
+.meter > div {
+  height: 100%; transition: clip-path 0.1s linear;
+  background: linear-gradient(to right, var(--color-good) 78%, var(--color-replay) 78% 93%, var(--color-alarm) 93%); 
+  mask: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 5px);
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

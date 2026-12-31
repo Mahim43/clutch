@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ago, bytes, call, clock, fileSrc, type Item } from "./api";
+import { ago, bytes, call, clock, fileSrc, title, type Item } from "./api";
 import { Editor } from "./Editor";
 import { Delete } from "./Library";
 import { type Open } from "./state";
@@ -56,41 +56,41 @@ export function Viewer({ open, setOpen, items, fail, reload, strip: withStrip, w
     <>
         {/* As wide as the video can be while everything still fits the window. */}
         <div style={{ width: `max(${least}px, min(${width}, (100vh - ${other}px) * ${ratio}))` }}>
-          <header className="flex h-14 items-center gap-3 pl-4 pr-2.5">
+          <header className="flex h-14 items-center gap-3 pl-4 pr-3">
             <div className="min-w-0 flex-1">
-              {name === null ? <div className="truncate font-medium">{edit ? `Edit: ${item.name}` : item.name}</div> : (
+              {name === null ? <div className="truncate font-medium" title={item.name}>{edit ? `Edit ${title(item.name)}` : title(item.name)}</div> : (
                 <input autoFocus aria-label="New name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onFocus={(e) => e.target.select()}
                   onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setName(null); } }} className="h-8 w-full rounded-md bg-raised px-2" />
               )}
-              {name === null && <div className="num truncate text-[13px] text-dim">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}
+              {name === null && <div className="num truncate text-[13px] text-mute">{ago(item.modified)}, {bytes(item.size)}{item.meta?.width ? `, ${item.meta.width} × ${item.meta.height}` : ""}</div>}
             </div>
-            <span className="num shrink-0 text-[13px] text-dim">{at + 1} of {list.length}</span>
+            <span className="num shrink-0 text-[13px] text-mute">{at + 1} of {list.length}</span>
             <CloseButton onClick={() => close()} />
           </header>
           {edit ? <Editor key={src} item={item} src={src} ratio={ratio} other={other} back={() => setMode("")} saved={saved} fail={fail} /> : (
             <>
               {broken ? (
                 <div className="grid place-items-center bg-black p-8 text-center text-dim" style={{ aspectRatio: ratio }}>
-                  <div><p>This window cannot show the video. HEVC files need a Windows add-on here, but they play in VLC and most players.</p><Button className="mt-4" onClick={() => call("library_open", { path: item.path, reveal: false }).catch(fail)}>Open in default player</Button></div>
+                  <div><p>Clutch cannot show this video. HEVC files need a Windows add-on here, but they play in VLC and most players.</p><Button className="mt-4" onClick={() => call("library_open", { path: item.path, reveal: false }).catch(fail)}>Open in default player</Button></div>
                 </div>
               ) : (
                 <VideoPlayer src={src} width={item.meta?.width} height={item.meta?.height} onError={() => setBroken(true)}
                   prev={at > 0 ? () => go(list[at - 1].path) : undefined} next={at < list.length - 1 ? () => go(list[at + 1].path) : undefined} />
               )}
-              <div className="flex items-center gap-1 px-3 pt-2.5">
-                <Button tone="replay" disabled={broken} onClick={() => setMode("edit")}><Icon name="scissors" /> Edit</Button>
+              <div className="flex items-center gap-1 px-3 pt-3">
+                <Button tone="main" disabled={broken} onClick={() => setMode("edit")}><Icon name="scissors" /> Edit</Button>
                 <span className="flex-1" />
                 <Button tone="ghost" aria-label={item.favorite ? "Remove from favorites" : "Add to favorites"} aria-pressed={item.favorite} className={item.favorite ? "text-replay" : ""} onClick={() => call("library_favorite", { path: item.path, on: !item.favorite }).then(reload, fail)}><Icon name="star" fill={item.favorite} /></Button>
                 <Button tone="ghost" onClick={() => setName(item.name)}><Icon name="edit" /> Rename</Button>
                 <Button tone="ghost" onClick={() => call("library_open", { path: item.path, reveal: true }).catch(fail)}><Icon name="folder" /> Show in folder</Button>
                 <Button tone="ghost" onClick={() => setMode("delete")}><Icon name="trash" /> Delete</Button>
               </div>
-              {withStrip ? <div ref={strip} role="group" aria-label="More files" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }} className="film flex gap-2 overflow-x-auto px-3 pb-3 pt-2.5">
+              {withStrip ? <div ref={strip} role="group" aria-label="More files" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }} className="film flex gap-2 overflow-x-auto px-3 py-3">
                 {list.map((i) => (
                   <button key={i.path} type="button" title={i.name} aria-label={`Show ${i.name}`} aria-current={i === item ? "true" : undefined} onClick={() => go(i.path)}
-                    className={`relative h-14 w-[100px] shrink-0 overflow-hidden rounded-lg bg-deep outline-offset-0 transition ${i === item ? "ring-2 ring-inset ring-replay" : "opacity-60 hover:opacity-100"}`}>
-                    {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" loading="lazy" className={`h-full w-full object-cover ${i === item ? "rounded-lg border-2 border-replay" : ""}`} />}
-                    {i.meta && <span className="num absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[11px] text-white">{clock(i.meta.secs)}</span>}
+                    className={`relative h-14 w-[100px] shrink-0 overflow-hidden rounded bg-raised transition-opacity ${i === item ? "brackets [--l:8px] after:!inset-1" : "opacity-60 hover:opacity-100"}`}>
+                    {i.meta?.thumb && <img src={fileSrc(i.meta.thumb)} alt="" loading="lazy" className="h-full w-full object-cover" />}
+                    {i.meta && <span className="num absolute bottom-2 right-2 rounded bg-black/75 px-1 text-[11px] leading-4 text-white">{clock(i.meta.secs)}</span>}
                   </button>
                 ))}
               </div> : <div className="h-3" />}

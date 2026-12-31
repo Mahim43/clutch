@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clock } from "./api";
-import { Icon } from "./ui";
+import { Icon, PlayMark } from "./ui";
 
 export const savedVolume = () => { const v = parseFloat(localStorage.getItem("volume") ?? "1"); return v >= 0 && v <= 1 ? v : 1; };
 
@@ -62,7 +62,7 @@ export function VideoPlayer({ src, width, height, onError, prev, next }: { src: 
   useEffect(() => { const f = (e: KeyboardEvent) => keys.current(e); window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f); }, []);
 
   const visible = shown || !playing, silent = muted || volume === 0;
-  const ctl = "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-white transition hover:bg-white/15 active:scale-90";
+  const ctl = "grid h-8 w-8 shrink-0 place-items-center rounded-md text-white transition-colors hover:bg-white/15";
   return (
     <div ref={box} data-player onPointerMove={wake} onPointerLeave={() => !drag.current.on && setShown(false)}
       className={`relative overflow-hidden bg-black ${full ? "h-screen w-screen" : "w-full"} ${visible ? "" : "cursor-none"}`} style={full ? undefined : { aspectRatio: ratio }}>
@@ -72,28 +72,28 @@ export function VideoPlayer({ src, width, height, onError, prev, next }: { src: 
         onLoadedMetadata={(e) => e.currentTarget.videoWidth && setRatio(e.currentTarget.videoWidth / e.currentTarget.videoHeight)}
         onSeeked={(e) => { const d = drag.current; if (d.want >= 0) { e.currentTarget.currentTime = d.want; d.want = -1; } }} />
       {!playing && (
-        <button type="button" tabIndex={-1} aria-hidden="true" onClick={toggle} className="absolute left-1/2 top-1/2 grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-replay text-[#2a1c00] transition hover:scale-105 active:scale-95"><Icon name="play" size={28} fill /></button>
+        <button type="button" tabIndex={-1} aria-hidden="true" onClick={toggle} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"><PlayMark size={56} /></button>
       )}
       {([["Previous", "back", prev, "left-3"], ["Next", "next", next, "right-3"]] as const).map(([label, icon, go, side]) => go && (
         <button key={label} type="button" aria-label={label} title={`${label} (${label[0]})`} onClick={go}
-          className={`absolute top-1/2 ${side} grid h-12 w-12 -translate-y-1/2 place-items-center rounded-full bg-black/60 text-white transition hover:bg-black/85 active:scale-90 ${visible ? "" : "pointer-events-none opacity-0"}`}><Icon name={icon} size={26} /></button>
+          className={`absolute top-1/2 ${side} grid h-12 w-9 -translate-y-1/2 place-items-center rounded-md bg-black/60 text-white transition-[background-color,opacity] hover:bg-black/85 ${visible ? "" : "pointer-events-none opacity-0"}`}><Icon name={icon} size={22} /></button>
       ))}
       <div className={`absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent px-3 pb-2 pt-12 transition-opacity duration-200 ${visible ? "" : "pointer-events-none opacity-0"}`}>
         <div className="relative px-1.5" onPointerLeave={() => setHover(null)}
-          onPointerMove={(e) => { const r = bar.current!.getBoundingClientRect(), p = Math.min(Math.max((e.clientX - r.left - 7) / (r.width - 14), 0), 1); setHover({ x: e.clientX - r.left + 6, t: p * length }); }}>
-          {hover && length > 0 && <span className="num pointer-events-none absolute -top-7 -translate-x-1/2 rounded-md bg-deep px-2 py-0.5 text-[12px] text-ink" style={{ left: hover.x }}>{clock(hover.t)}</span>}
+          onPointerMove={(e) => { const r = bar.current!.getBoundingClientRect(), p = Math.min(Math.max((e.clientX - r.left - 4) / (r.width - 8), 0), 1); setHover({ x: e.clientX - r.left + 6, t: p * length }); }}>
+          {hover && length > 0 && <span className="num pointer-events-none absolute -top-7 -translate-x-1/2 rounded bg-deep px-1.5 py-0.5 text-[12px] text-ink" style={{ left: hover.x }}>{clock(hover.t)}</span>}
           <input ref={bar} type="range" data-first aria-label="Position" aria-valuetext={`${clock(time)} of ${clock(length)}`} min={0} max={length || 1} step="any" value={Math.min(time, length || 1)}
             className="timeline block w-full" style={{ "--fill": `${length ? (time / length) * 100 : 0}%` } as React.CSSProperties}
             onPointerDown={() => { const v = video.current!; drag.current = { on: true, resume: !v.paused && !v.ended, want: -1 }; v.pause(); }} onChange={(e) => seek(+e.target.value)} />
         </div>
         <div className="flex items-center gap-1">
-          <button type="button" className={ctl} aria-label={playing ? "Pause" : "Play"} onClick={toggle}><Icon name={playing ? "pause" : "play"} size={20} fill /></button>
-          <button type="button" className={ctl} aria-label={silent ? "Unmute" : "Mute"} onClick={() => (volume === 0 ? loud(0.5) : setMuted(!muted))}><Icon name={silent ? "muted" : "speaker"} size={20} /></button>
+          <button type="button" className={ctl} aria-label={playing ? "Pause" : "Play"} onClick={toggle}><Icon name={playing ? "pause" : "play"} size={18} fill /></button>
+          <button type="button" className={ctl} aria-label={silent ? "Unmute" : "Mute"} onClick={() => (volume === 0 ? loud(0.5) : setMuted(!muted))}><Icon name={silent ? "muted" : "speaker"} size={18} /></button>
           <input type="range" aria-label="Volume" aria-valuetext={`${Math.round((muted ? 0 : volume) * 100)}%`} min={0} max={1} step={0.01} value={muted ? 0 : volume} className="timeline w-24"
             style={{ "--fill": `${(muted ? 0 : volume) * 100}%` } as React.CSSProperties} onChange={(e) => loud(+e.target.value)} />
           <span className="num ml-3 flex-1 text-[13px] text-white">{clock(time)} <span className="text-white/60">/ {clock(length)}</span></span>
-          <button type="button" className="num h-9 min-w-12 rounded-lg px-2 text-[13px] text-white transition hover:bg-white/15" aria-label={`Speed ${speed}`} title="Speed" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}>{speed}×</button>
-          <button type="button" className={ctl} aria-label={full ? "Leave full screen" : "Full screen"} onClick={fullscreen}><Icon name={full ? "shrink" : "expand"} size={20} /></button>
+          <button type="button" className="num h-8 min-w-10 rounded-md px-2 text-[13px] text-white transition-colors hover:bg-white/15" aria-label={`Speed ${speed}`} title="Speed" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}>{speed}×</button>
+          <button type="button" className={ctl} aria-label={full ? "Leave full screen" : "Full screen"} onClick={fullscreen}><Icon name={full ? "shrink" : "expand"} size={18} /></button>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { bytes, call, clock, fileSrc, on, type Item } from "./api";
-import { Button, Icon } from "./ui";
+import { Button, Icon, PlayMark, Progress } from "./ui";
 import { savedVolume } from "./VideoPlayer";
 
 /** A stretch of the original that stays, in seconds. */
@@ -173,32 +173,32 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
           onDurationChange={(e) => { const d = e.currentTarget.duration; if (isFinite(d)) { setLength(d); setParts((p) => (p.length ? p : [{ a: 0, b: d }])); } }}
           onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => { fail("This video cannot be edited here"); back(); }}
           onSeeked={(e) => { if (want.current >= 0) { e.currentTarget.currentTime = want.current; want.current = -1; } }} />
-        {!playing && pct === null && <button type="button" tabIndex={-1} aria-hidden="true" onClick={toggle} className="absolute left-1/2 top-1/2 grid h-14 w-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-replay text-[#2a1c00] transition hover:scale-105 active:scale-95"><Icon name="play" size={24} fill /></button>}
+        {!playing && pct === null && <button type="button" tabIndex={-1} aria-hidden="true" onClick={toggle} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"><PlayMark size={48} /></button>}
       </div>
 
-      <div className="flex items-center gap-1 px-3 pt-2.5">
-        <Button aria-label={playing ? "Pause" : "Play"} className="w-10 !px-0" onClick={toggle}><Icon name={playing ? "pause" : "play"} fill /></Button>
+      <div className="flex items-center gap-1 px-3 pt-3">
+        <Button aria-label={playing ? "Pause" : "Play"} className="w-8 !px-0" onClick={toggle}><Icon name={playing ? "pause" : "play"} fill /></Button>
         <Button title="Split at the playhead (S)" disabled={under < 0} onClick={split} className="ml-1"><Icon name="scissors" /> Split</Button>
         <Button title="Delete the selected section (Delete)" disabled={parts.length < 2} onClick={remove}><Icon name="trash" /> Delete section</Button>
-        <Button tone="ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length} onClick={undo} className="ml-1 !px-2.5"><Icon name="undo" /></Button>
-        <Button tone="ghost" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length} onClick={redo} className="!px-2.5"><Icon name="redo" /></Button>
-        <span className="num flex-1 text-center text-[13px] text-dim">{precise(shown)} / {precise(total)}</span>
+        <Button tone="ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!past.length} onClick={undo} className="ml-1 !px-2"><Icon name="undo" /></Button>
+        <Button tone="ghost" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={!future.length} onClick={redo} className="!px-2"><Icon name="redo" /></Button>
+        <span className="num flex-1 text-center text-[13px] text-mute">{precise(shown)} / {precise(total)}</span>
         {maxZoom > 1 && <>
-          <Button tone="ghost" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(Math.max(1, zoom / 2))} className="!px-2.5"><Icon name="minus" /></Button>
-          <Button tone="ghost" aria-label="Zoom in" title="Zoom in" disabled={zoom >= maxZoom} onClick={() => setZoom(Math.min(maxZoom, zoom * 2))} className="!px-2.5"><Icon name="plus" /></Button>
+          <Button tone="ghost" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(Math.max(1, zoom / 2))} className="!px-2"><Icon name="minus" /></Button>
+          <Button tone="ghost" aria-label="Zoom in" title="Zoom in" disabled={zoom >= maxZoom} onClick={() => setZoom(Math.min(maxZoom, zoom * 2))} className="!px-2"><Icon name="plus" /></Button>
         </>}
       </div>
 
-      <div ref={scroll} className="film mx-3 mt-2.5 overflow-x-auto overflow-y-hidden rounded-lg">
+      <div ref={scroll} className="film mx-3 mt-3 overflow-x-auto overflow-y-hidden rounded-md">
         <div ref={track} role="group" aria-label="Timeline" onMouseDown={(e) => e.preventDefault()} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-          className="relative h-16 touch-none overflow-hidden rounded-lg bg-deep" style={{ width: `${zoom * 100}%` }}>
+          className="relative h-16 touch-none overflow-hidden rounded-md bg-deep" style={{ width: `${zoom * 100}%` }}>
           {length > 0 && parts.map((p, i) => (
-            <div key={i} data-testid="part" aria-label={`Section ${i + 1}, ${precise(p.a)} to ${precise(p.b)}`} className={`absolute inset-y-0 overflow-hidden rounded-md ${held?.i === i ? "z-1" : ""}`} style={{ left: pc(starts[i] - from), width: pc(p.b - p.a) }}>
+            <div key={i} data-testid="part" aria-label={`Section ${i + 1}, ${precise(p.a)} to ${precise(p.b)}`} className={`absolute inset-y-0 overflow-hidden rounded ${held?.i === i ? "z-1" : ""}`} style={{ left: pc(starts[i] - from), width: pc(p.b - p.a) }}>
               <div className="pointer-events-none absolute inset-y-0 flex" style={{ left: `${(-p.a / (p.b - p.a)) * 100}%`, width: `${(length / (p.b - p.a)) * 100}%` }}>{film}</div>
-              <div className={`pointer-events-none absolute inset-0 rounded-md border-y-3 ${i === picked ? "border-replay bg-replay/10" : "border-[#b9b2c6]"}`} />
+              <div className={`pointer-events-none absolute inset-0 rounded border-y-2 ${i === picked ? "border-replay" : "border-[#8a8a90]"}`} />
               {(["a", "b"] as const).map((side) => (
                 <div key={side} data-side={side} data-part={i} title={side === "a" ? "Drag to trim the start" : "Drag to trim the end"}
-                  className={`absolute inset-y-0 grid w-3 cursor-ew-resize place-items-center ${side === "a" ? "left-0 rounded-l-md" : "right-0 rounded-r-md"} ${i === picked ? "bg-replay" : "bg-[#b9b2c6]"}`}><span className="pointer-events-none h-5 w-0.5 rounded bg-[#2a1c00]" /></div>
+                  className={`absolute inset-y-0 grid w-3 cursor-ew-resize place-items-center ${side === "a" ? "left-0 rounded-l" : "right-0 rounded-r"} ${i === picked ? "bg-replay" : "bg-[#8a8a90]"}`}><span className="pointer-events-none h-4 w-0.5 bg-deep" /></div>
               ))}
             </div>
           ))}
@@ -206,19 +206,19 @@ export function Editor({ item, src, ratio, other, back, saved, fail }: {
         </div>
       </div>
 
-      <div className="mt-3 flex h-9 items-center gap-2 px-3">
+      <div className="mt-3 flex h-8 items-center gap-2 px-3">
         {pct !== null ? (
           <>
-            <div role="progressbar" aria-label="Saving" aria-valuenow={pct} className="h-1.5 flex-1 overflow-hidden rounded-full bg-line"><div className="h-full origin-left bg-replay transition-transform duration-200" style={{ transform: `scaleX(${pct / 100})` }} /></div>
+            <Progress pct={pct} label="Saving" className="flex-1" />
             <span className="num w-24 text-right text-dim">Saving {pct}%</span>
             <Button onClick={() => call("library_edit_stop").catch(fail)}>Cancel</Button>
           </>
         ) : (
           <>
             <Button tone="ghost" onClick={() => back()}>Back</Button>
-            <span className="num min-w-0 flex-1 truncate text-[13px] text-dim">{changed ? `${parts.length > 1 ? `${parts.length} sections in one clip, ` : ""}${clock(total)}, about ${bytes((item.size * total) / (length || 1))}` : "Drag the ends to trim. Split, then delete the part you don't want."}</span>
+            <span className="num min-w-0 flex-1 truncate text-[13px] text-mute">{changed ? `${parts.length > 1 ? `${parts.length} sections in one clip, ` : ""}${clock(total)}, about ${bytes((item.size * total) / (length || 1))}` : "Drag the ends to trim, or split and delete a part"}</span>
             <Button title="The original moves to the Recycle Bin" disabled={!changed} onClick={() => save(true)}>Replace original</Button>
-            <Button tone="replay" disabled={!changed} onClick={() => save(false)}>Save as new</Button>
+            <Button tone="main" disabled={!changed} onClick={() => save(false)}>Save as new</Button>
           </>
         )}
       </div>

@@ -57,3 +57,7 @@ export function useClutch(active = true) {
 
 /** What the preview shows, and the files it can step through. */
 export interface Open { path: string; list: string[] }
+
+const PRESETS = [30, 60, 120, 300, 600, 900];
+/** Clip lengths for a drop-down, with the one from Settings if it is another. */
+export const lengths = (now: number) => [...new Set([...PRESETS, now])].sort((a, b) => a - b).map((p): [number, string] => [p, p < 60 ? `${p} sec` : p % 60 ? clock(p) : `${p / 60} min`]);

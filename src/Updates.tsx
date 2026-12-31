@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { bytes, call, on, type Update } from "./api";
-import { Button, Dialog } from "./ui";
+import { Button, Dialog, Progress } from "./ui";
 import { Row } from "./SettingsPage";
 
 /** The bit of Markdown that release notes use: bold headings and lists. */
@@ -30,21 +30,21 @@ export function UpdateDialog({ recording }: { recording: boolean }) {
   const start = () => { setError(""); setPct(0); call("update_install").catch((e) => { setPct(null); setError(String(e)); }); };
   return (
     <Dialog title={`Update to Clutch ${u.version}`} locked={busy} close={() => !busy && setOpen(false)}>
-      <div className="w-[26rem] p-6">
-        <h2 className="text-lg font-semibold">Clutch {u.version} is ready</h2>
+      <div className="w-[26rem] p-5">
+        <h2 className="text-[16px] font-medium">Clutch {u.version} is ready</h2>
         <div className="mt-4"><Notes text={u.notes} /></div>
         {busy ? (
           <div className="mt-6" role="status">
-            <div className="h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full origin-left bg-replay transition-transform duration-200" style={{ transform: `scaleX(${pct / 100})` }} /></div>
+            <Progress pct={pct} label="Update" />
             <p className="num mt-2 text-dim">{pct < 100 ? `Downloading ${pct}% of ${bytes(u.size)}` : "Installing. Clutch will open again by itself."}</p>
           </div>
         ) : (
           <>
-            {error && <p role="alert" className="mt-4 text-rec">{error}</p>}
+            {error && <p role="alert" className="mt-4 text-alarm">{error}</p>}
             {recording && <p className="mt-4 text-replay">Updating stops your recording and saves it first.</p>}
             <div className="mt-6 flex justify-end gap-2">
               <Button onClick={() => setOpen(false)}>Later</Button>
-              <Button tone="replay" data-first onClick={start}>Update now</Button>
+              <Button tone="main" data-first onClick={start}>Update now</Button>
             </div>
           </>
         )}
@@ -64,7 +64,7 @@ export function UpdateRow({ fail }: { fail: (e: unknown) => void }) {
     }, (e) => { setState(""); fail(e); });
   };
   return (
-    <Row name="Updates" hint={`You have version ${v}. Clutch looks for updates when it starts.`}>
+    <Row name="Updates" hint={`Version ${v}. Clutch looks for updates when it starts`}>
       <Button onClick={check} disabled={state === "busy"}>{state === "busy" ? "Checking" : state === "none" ? "Up to date" : "Check now"}</Button>
     </Row>
   );

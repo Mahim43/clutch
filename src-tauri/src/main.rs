@@ -482,7 +482,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .title("Clutch")
         .inner_size(1120.0, 760.0)
         .min_inner_size(820.0, 600.0)
-        .background_color(tauri::window::Color(0x17, 0x15, 0x1d, 255))
+        .background_color(tauri::window::Color(0x14, 0x14, 0x15, 255))
         .visible(!hidden)
         .center()
         .build()?;

@@ -47,6 +47,9 @@ export function on<T>(event: string, fn: (p: T) => void): () => void {
 export const here = location.pathname.includes("overlay") ? "overlay" : "main";
 export const keys = (k: string) => k.replace("Backquote", "~");
 
+/** Files are named after the game and the time. The time is shown on its own line already. */
+export const title = (name: string) => name.replace(/ ?\d{4}-\d\d-\d\d \d\d-\d\d-\d\d/, "").trim() || name;
+
 /** Microphones, for a drop-down. */
 export function useMics(label = "Windows default"): (chosen: string) => [string, string][] {
   const [list, setList] = useState<Device[]>([]);
