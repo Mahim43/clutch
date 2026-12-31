@@ -242,8 +242,8 @@ impl Engine {
         let mons: Vec<String> = sys::monitors().iter().map(|m| format!("{}x{}@{} adapter {} output {}", m.width, m.height, m.hz, m.adapter, m.output)).collect();
         let hide = c.buffer_dir.to_string_lossy().into_owned();
         format!(
-            "windows 11: {}\nscreens: {}\nencoders: {:?}\nset: {} {}p {} fps {} Mbps, encoder {}, capture {}\nnow: capturing {} with {}/{} at {}x{}, real fps {:?}\nproblem: {:?} / {:?}\n\n{}",
-            sys::is_win11(), mons.join("; "), s.encoders, c.codec, c.height, c.fps, c.bitrate_mbps, c.encoder, c.capture,
+            "windows 11: {}\nscreens: {}\nencoders: {:?}\nset: {} {}p {} fps {} Mbps, encoder {}\nnow: capturing {} with {}/{} at {}x{}, real fps {:?}\nproblem: {:?} / {:?}\n\n{}",
+            sys::is_win11(), mons.join("; "), s.encoders, c.codec, c.height, c.fps, c.bitrate_mbps, c.encoder,
             s.capturing, s.encoder, s.method, s.width, s.height, s.real_fps, s.problem, s.audio_problem,
             st.ends.join("\n\n").replace(&hide, "<buffer>").replace(&hide.replace('\\', "/"), "<buffer>"),
         )

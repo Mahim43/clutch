@@ -9,6 +9,11 @@ const paths = {
   edit: "m4 20 1-4L16 5l3 3L8 19zM14 7l3 3",
   folder: "M3 6h6l2 2h10v11H3z",
   play: "M8 5v14l11-7z",
+  pause: "M7 5h3v14H7zM14 5h3v14h-3z",
+  muted: "M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5",
+  expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+  shrink: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
+  replay: "M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5M12 8v4.5l3 1.8",
   close: "M6 6l12 12M18 6 6 18",
   scissors: "M8.5 8.5 20 18M8.5 15.5 20 6M6 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
   speaker: "M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
@@ -65,7 +70,7 @@ export function Dialog({ title, close, locked, children }: { title: string; clos
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); ref.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }, []);
   return (
-    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => locked && e.preventDefault()} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl bg-panel p-0 text-ink backdrop:bg-black/65">
+    <dialog ref={ref} aria-label={title} onClose={close} onCancel={(e) => (locked || document.fullscreenElement) && e.preventDefault()} onClick={(e) => e.target === ref.current && close()} className="rise m-auto rounded-2xl max-h-none max-w-none overflow-hidden bg-panel p-0 text-ink backdrop:bg-black/65">
       {children}
     </dialog>
   );

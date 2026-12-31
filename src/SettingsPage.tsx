@@ -85,7 +85,6 @@ export function SettingsPage({ s, st, update, fail }: { s: Settings; st: Status;
         <Row name="Encoder" hint="If clips ever come out broken, switch to CPU. It avoids the graphics driver but costs game performance.">
           <Select label="Encoder" value={s.encoder} set={(v) => update({ encoder: v })} options={enc.filter(([k]) => k === "auto" || k === s.encoder || !st.probed || st.encoders.includes(k))} />
         </Row>
-        <Row name="Capture method" hint="Change this only if clips are black or a border shows around the screen."><Select label="Capture method" value={s.capture} set={(v) => update({ capture: v })} options={[["auto", "Automatic"], ["wgc", "Windows Graphics Capture"], ["dda", "Desktop Duplication"]]} /></Row>
         <Row name="Show the mouse pointer"><Switch label="Show the mouse pointer" on={s.cursor} set={(v) => update({ cursor: v })} /></Row>
       </Group>
 

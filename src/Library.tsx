@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { ago, bytes, call, clock, fileSrc, type Item } from "./api";
+import { VideoPlayer } from "./VideoPlayer";
 import { Button, Dialog, Icon, Select } from "./ui";
 
 export function Card({ item: i, open, picked, pick }: { item: Item; open: () => void; picked?: boolean; pick?: () => void }) {
@@ -97,16 +98,18 @@ export function Player({ item, close, fail, reload }: { item: Item; close: () =>
     setName(null);
     if (n && n !== item.name) call("library_rename", { path: item.path, name: n }).then(() => { close(); reload(); }, fail);
   };
+  const ratio = item.meta?.width && item.meta.height ? item.meta.width / item.meta.height : 16 / 9;
   if (deleting) return <Delete items={[item]} close={() => setDeleting(false)} done={() => { close(); reload(); }} fail={fail} />;
   return (
     <Dialog title={item.name} close={close}>
-      <div className="w-[min(960px,90vw)]">
+      {/* As wide as the video can be while it still fits the window whole. */}
+      <div style={{ width: `max(620px, min(94vw, (100vh - 110px) * ${ratio}))` }}>
         {broken ? (
           <div className="grid aspect-video place-items-center bg-black p-8 text-center text-dim">
             <div><p>This window cannot show the video. HEVC files need a Windows add-on here, but they play in VLC and most players.</p><Button className="mt-4" onClick={() => call("library_open", { path: item.path, reveal: false }).catch(fail)}>Open in default player</Button></div>
           </div>
         ) : (
-          <video src={fileSrc(item.path)} controls autoPlay onError={() => setBroken(true)} className="block max-h-[68vh] w-full bg-black" />
+          <VideoPlayer src={fileSrc(item.path)} width={item.meta?.width} height={item.meta?.height} onError={() => setBroken(true)} />
         )}
         <div className="flex items-center gap-1 px-4 py-3">
           <div className="min-w-0 flex-1 pr-3">

@@ -33,13 +33,8 @@ pub fn plans(s: &Settings, available: &[&'static str], win11: bool) -> Vec<Plan>
     }
     // The chosen encoder goes first and the rest stay as a safety net.
     encs.sort_by_key(|e| *e != s.encoder);
-    let caps = match s.capture.as_str() {
-        "wgc" => [Cap::Wgc, Cap::Dda],
-        "dda" => [Cap::Dda, Cap::Wgc],
-        // Windows 10 draws a yellow border around WGC captures.
-        _ if win11 => [Cap::Wgc, Cap::Dda],
-        _ => [Cap::Dda, Cap::Wgc],
-    };
+    // Both take the whole screen. Windows 10 draws a yellow border around WGC captures.
+    let caps = if win11 { [Cap::Wgc, Cap::Dda] } else { [Cap::Dda, Cap::Wgc] };
     let mut out = vec![];
     for enc in encs {
         for cap in caps {

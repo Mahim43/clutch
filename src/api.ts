@@ -4,7 +4,7 @@ import { mockInvoke, mockListen, mockSrc } from "./mock";
 
 export interface Settings {
   version: number; replayOn: boolean; replaySecs: number; monitor: string; height: number; fps: number; bitrateMbps: number;
-  codec: string; encoder: string; capture: string; cursor: boolean;
+  codec: string; encoder: string; cursor: boolean;
   systemOn: boolean; systemVolume: number; micOn: boolean; micVolume: number; micDevice: string;
   separateTracks: boolean; audioKbps: number; outputDir: string; bufferDir: string; clipsLimitGb: number;
   hotkeyClip: string; hotkeyRecord: string; hotkeyReplay: string;

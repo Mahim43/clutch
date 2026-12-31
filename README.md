@@ -29,6 +29,7 @@ Screen recorder and instant-replay clipper for Windows. Tauri 2, React, Tailwind
     cargo test -p clutch-engine          # in src-tauri
     cargo test --bin clutch              # library and updates, on Windows or Wine
     npm run dev                          # the window with made-up data at localhost:1420
+                                         # (dev-clip.webm next to index.html plays as every clip)
     engine/examples/scenario.rs          # end-to-end run, works under Wine
 
 ## Release

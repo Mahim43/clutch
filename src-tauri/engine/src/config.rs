@@ -20,7 +20,6 @@ pub struct Settings {
     /// auto | nvenc | amf | qsv | x264
     pub encoder: String,
     /// auto | wgc | dda
-    pub capture: String,
     pub cursor: bool,
     pub system_on: bool,
     pub system_volume: u32,
@@ -52,7 +51,6 @@ impl Default for Settings {
             bitrate_mbps: 40,
             codec: "h264".into(),
             encoder: "auto".into(),
-            capture: "auto".into(),
             cursor: true,
             system_on: true,
             system_volume: 100,
@@ -92,9 +90,6 @@ impl Settings {
         if !["auto", "nvenc", "amf", "qsv", "x264"].contains(&self.encoder.as_str()) {
             self.encoder = "auto".into();
         }
-        if !["auto", "wgc", "dda"].contains(&self.capture.as_str()) {
-            self.capture = "auto".into();
-        }
     }
 
     /// True when moving to `o` needs a new capture process.
@@ -102,7 +97,7 @@ impl Settings {
         let k = |s: &Settings| {
             (
                 (s.monitor.clone(), s.height, s.fps, s.bitrate_mbps, s.codec.clone()),
-                (s.encoder.clone(), s.capture.clone(), s.cursor),
+                (s.encoder.clone(), s.cursor),
                 (s.separate_tracks, s.audio_kbps, s.buffer_dir.clone()),
             )
         };

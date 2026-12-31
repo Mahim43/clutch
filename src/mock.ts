@@ -8,12 +8,13 @@ export const mockListen = (e: string, f: (p: unknown) => void) => {
 };
 const hues: Record<string, number> = {};
 export const mockSrc = (p: string) => {
+  if (p.endsWith(".mp4")) return "/dev-clip.webm"; // any video you put next to index.html
   const h = (hues[p] ??= (Object.keys(hues).length * 67 + 20) % 360);
   return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='480' height='270'><defs><linearGradient id='g' x2='1' y2='1'><stop stop-color='hsl(${h} 45% 42%)'/><stop offset='1' stop-color='hsl(${h + 50} 50% 14%)'/></linearGradient></defs><rect width='480' height='270' fill='url(#g)'/><path d='M0 270 150 150 240 210 360 90 480 200V270Z' fill='#0005'/></svg>`)}`;
 };
 
 let settings: Settings = {
-  version: 2, replayOn: !location.search.includes("fresh"), replaySecs: 120, monitor: "", height: 0, fps: 60, bitrateMbps: 40, codec: "h264", encoder: "auto", capture: "auto", cursor: true,
+  version: 2, replayOn: !location.search.includes("fresh"), replaySecs: 120, monitor: "", height: 0, fps: 60, bitrateMbps: 40, codec: "h264", encoder: "auto", cursor: true,
   systemOn: true, systemVolume: 100, micOn: true, micVolume: 80, micDevice: "", separateTracks: false, audioKbps: 192,
   outputDir: "C:\\Users\\you\\Videos\\Clutch", bufferDir: "C:\\Users\\you\\AppData\\Local\\fun.clutch.app\\buffer", clipsLimitGb: 0,
   hotkeyClip: "Alt+F8", hotkeyRecord: "Alt+F7", hotkeyReplay: "", notify: true, startWithWindows: false, closeToTray: true,
@@ -46,7 +47,7 @@ export async function mockInvoke(cmd: string, a: any = {}): Promise<unknown> {
     }
     case "settings": return settings;
     case "save_settings": return (settings = a.settings);
-    case "version": return "0.1.2";
+    case "version": return "0.1.3";
     case "report": return "report";
     case "update_found": case "update_check":
       return location.search.includes("update") ? { version: "0.1.3", size: 31e6, notes: "**New**\n- Trim clips inside the app\n\n**Fixed**\n- The library loads faster" } : null;

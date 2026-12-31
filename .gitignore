@@ -26,6 +26,7 @@ secrets*.json
 # Personal data the app writes, in case it is pointed at this folder
 *.mp4
 *.mkv
+*.webm
 *.ts.part
 *.part
 buffer/

@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { call, clock, on, type EngineEvent, type Item, type Settings, type Status } from "./api";
-import { Home, recordLevels } from "./Home";
+import { Home } from "./Home";
 import { Library, Player } from "./Library";
 import { SettingsPage } from "./SettingsPage";
 import { UpdateDialog } from "./Updates";
@@ -14,7 +14,7 @@ type Page = "home" | "library" | "settings";
 function App() {
   const [page, setPage] = useState<Page>("home");
   const [s, setS] = useState<Settings>(), [st, setSt] = useState<Status>(), [items, setItems] = useState<Item[]>([]);
-  const [playing, setPlaying] = useState<string>(), [flash, setFlash] = useState(0);
+  const [playing, setPlaying] = useState<string>();
   const [note, setNote] = useState<{ text: string; bad: boolean; id: number }>();
   const queue = useRef(Promise.resolve());
   const latest = useRef<Settings>(undefined);
@@ -30,7 +30,7 @@ function App() {
     first();
     const poll = async () => {
       if (stop) return;
-      try { const v = await call<Status>("status"); recordLevels(v); setSt(v); } catch (e) { fail(e); }
+      try { const v = await call<Status>("status"); setSt(v); } catch (e) { fail(e); }
       setTimeout(poll, 200);
     };
     poll();
@@ -38,7 +38,6 @@ function App() {
       on("library", loadLibrary),
       on("settings", () => void loadSettings()),
       on<EngineEvent>("engine", (e) => {
-        if (e.kind === "saving" && e.what === "clip") setFlash((n) => n + 1);
         if (e.kind === "saved") say(`${e.what === "clip" ? "Clip" : "Recording"} saved, ${clock(e.secs)} long`);
         if (e.kind === "failed" || e.kind === "problem") say(e.message, true);
       }),
@@ -85,7 +84,7 @@ function App() {
       <main className="flex-1 overflow-y-auto">
         {problem && <div role="alert" className="flex items-center gap-3 bg-rec/15 px-7 py-3 text-[#ffb3b5]"><span className="flex-1">{problem}</span><button type="button" className="underline" onClick={() => setPage("settings")}>Settings</button></div>}
         {st.hotkeyErrors.length > 0 && page !== "settings" && <div role="alert" className="flex items-center gap-3 bg-replay/12 px-7 py-3 text-replay"><span className="flex-1">A hotkey is taken by another app and does not work here.</span><button type="button" className="underline" onClick={() => setPage("settings")}>Change it</button></div>}
-        {page === "home" && <Home st={st} s={s} items={items} update={update} flash={flash} open={(i) => setPlaying(i.path)} go={setPage} clip={() => call("save_clip").catch(fail)} record={() => call("toggle_recording").catch(fail)} />}
+        {page === "home" && <Home st={st} s={s} items={items} update={update} open={(i) => setPlaying(i.path)} go={setPage} record={() => call("toggle_recording").catch(fail)} />}
         {page === "library" && <Library items={items} open={(i) => setPlaying(i.path)} fail={fail} reload={loadLibrary} />}
         {page === "settings" && <SettingsPage s={s} st={st} update={update} fail={fail} />}
       </main>

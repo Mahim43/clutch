@@ -40,6 +40,11 @@ input[type="range"]::-webkit-slider-thumb {
 }
 input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.2); }
 
+.timeline::-webkit-slider-runnable-track { height: 5px; background: linear-gradient(to right, var(--color-replay) var(--fill, 0%), rgb(255 255 255 / 0.28) var(--fill, 0%)); }
+.timeline::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -4.5px; background: #fff; }
+.timeline:focus-visible { outline: none; }
+.timeline:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgb(255 194 75 / 0.6); }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
